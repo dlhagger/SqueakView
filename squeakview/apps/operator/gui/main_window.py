@@ -407,6 +407,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.run_identity_label = view.run_identity_label
         self.run_elapsed_label = view.run_elapsed_label
         self.capture_health_label = view.capture_health_label
+        self.queue_panel = view.queue_panel
         self.layout_btn = view.layout_btn
         self.configure_btn = view.configure_btn
         self.run_btn = view.run_btn

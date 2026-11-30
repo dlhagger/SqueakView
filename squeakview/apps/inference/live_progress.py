@@ -6,7 +6,20 @@ import os
 import struct
 
 
-LIVE_MAGIC = 0x53514C4956450001
+LIVE_MAGIC = 0x53514C4956450002
+LIVE_SLOTS = 4
+LIVE_HEADER_CAPACITY = 4096
+LIVE_METADATA_CAPACITY = 65536
+
+
+def initialize_mailbox(handle, pixels: int) -> None:
+    """Preallocate and initialize the versioned native four-slot handoff."""
+    if not 0 < pixels <= 64 * 1024 * 1024:
+        raise ValueError('live frame exceeds buffer capacity')
+    stride = (LIVE_HEADER_CAPACITY + LIVE_METADATA_CAPACITY + pixels + 63) & ~63
+    os.posix_fallocate(handle.fileno(), 0, LIVE_HEADER_CAPACITY + LIVE_SLOTS * stride)
+    handle.write(struct.pack('=7Q', LIVE_MAGIC, 0, 0, LIVE_SLOTS, stride, 0, 0))
+    handle.flush()
 
 
 def mailbox_sequence(path) -> int | None:
@@ -55,3 +68,32 @@ class LiveProgressWatchdog:
                     return (f'live processing stopped advancing on stream {i} for {self.timeout_s:.1f}s '
                             f'despite available camera frames; outputs={output}')
         return None
+
+
+def mailbox_occupancy(path) -> dict:
+    """Advisory unread slots, without locking or copying image data.
+
+    Independent words can change during the sample. This is a sampled gauge,
+    never an admission decision. Older native readers leave reader_ready zero.
+    """
+    result = {"current": None, "capacity": LIVE_SLOTS}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            header = os.pread(fd, 56, 0)
+            if len(header) != 56:
+                return result
+            magic, _, closed, slots, stride, consumed, ready = struct.unpack('=7Q', header)
+            if (magic != LIVE_MAGIC or slots != LIVE_SLOTS or not ready or closed
+                    or stride % 64 or not LIVE_HEADER_CAPACITY + LIVE_METADATA_CAPACITY < stride
+                    <= LIVE_HEADER_CAPACITY + LIVE_METADATA_CAPACITY + 64 * 1024 * 1024
+                    or os.fstat(fd).st_size != LIVE_HEADER_CAPACITY + slots * stride):
+                return result
+            stamps = [os.pread(fd, 8, LIVE_HEADER_CAPACITY + i * stride) for i in range(slots)]
+            if all(len(stamp) == 8 for stamp in stamps):
+                result["current"] = sum(struct.unpack('=Q', stamp)[0] > consumed for stamp in stamps)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    return result

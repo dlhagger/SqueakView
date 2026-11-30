@@ -358,7 +358,7 @@ class CaptureObservationsTests(ServiceMakerCase):
 
     def test_frame_operator_preserves_camera_id_and_source_sequence(self) -> None:
         output = self.root / "frames.csv"
-        operator = frame_audit.FrameCsvOperator(output, meta_type=4242)
+        operator = frame_audit.FrameCsvOperator(output, meta_type=4242, include_live_handoff=True)
         payload = {
             "camera_serial": "25187166",
             "camera_index": 0,
@@ -385,6 +385,9 @@ class CaptureObservationsTests(ServiceMakerCase):
             "stream_dropped_frames": 0,
             "stream_input_buffers": 8,
             "stream_output_buffers": 0,
+            "live_publication_sequence": 6,
+            "live_read_sequence": 4,
+            "live_read_monotonic_ns": 1234567000,
         }
         user_meta = SimpleNamespace(get_user_data_json=lambda: payload)
         frame_meta = SimpleNamespace(
@@ -414,6 +417,9 @@ class CaptureObservationsTests(ServiceMakerCase):
         self.assertEqual(row["missing_frames_before"], "2")
         self.assertEqual(row["pipeline_missing_frames_before"], "0")
         self.assertEqual(row["metadata_status"], "ok")
+        self.assertEqual(row["live_publication_sequence"], "6")
+        self.assertEqual(row["live_read_sequence"], "4")
+        self.assertEqual(row["live_read_monotonic_ns"], "1234567000")
         with (self.root / "camera.csv").open(newline="") as handle:
             telemetry = next(csv.DictReader(handle))
         self.assertEqual(telemetry["host_monotonic_ns"], "1234567890")

@@ -20,7 +20,7 @@ class CapturePipelineTests(unittest.TestCase):
     def test_all_sources_are_drained_without_vendor_stop(self):
         nodes = {name: mock.Mock() for name in ("camera0", "camera1")}
         for node in nodes.values():
-            node.get.side_effect = [False, True, True, True]
+            node.get.side_effect = [False, True, 2, True, True]
         pipeline = self.make_pipeline(nodes)
         pipeline.add("queue", "queue")
         for name in nodes:
@@ -32,8 +32,8 @@ class CapturePipelineTests(unittest.TestCase):
 
     def test_one_failed_source_does_not_skip_other_sources(self):
         first, second = mock.Mock(), mock.Mock()
-        first.get.side_effect = [False, True]
-        second.get.side_effect = [False, True, True]
+        first.get.side_effect = [False, True, 2]
+        second.get.side_effect = [False, True, 2, True]
         pipeline = self.make_pipeline({"a": first, "b": second})
         pipeline.add("flirspinsrc", "a").add("flirspinsrc", "b")
         first.set.side_effect = OSError("unavailable")
@@ -48,9 +48,16 @@ class CapturePipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "rebuild"):
             pipeline.add("flirspinsrc", "camera")
 
+    def test_old_live_transport_rejected_before_start(self):
+        node = mock.Mock()
+        node.get.side_effect = [False, True, 1]
+        pipeline = self.make_pipeline({'camera': node})
+        with self.assertRaisesRegex(RuntimeError, 'v2 frame buffer'):
+            pipeline.add('flirspinsrc', 'camera')
+
     def test_unacknowledged_stop_is_a_failure(self):
         node = mock.Mock()
-        node.get.side_effect = [False, True, False]
+        node.get.side_effect = [False, True, 2, False]
         pipeline = self.make_pipeline({"camera": node})
         pipeline.add("flirspinsrc", "camera")
         with self.assertRaisesRegex(RuntimeError, "did not acknowledge"):
@@ -65,7 +72,7 @@ class CapturePipelineTests(unittest.TestCase):
 
     def test_eos_without_null_transition_never_confirms_closure(self):
         node = mock.Mock()
-        node.get.side_effect = [False, True, False]
+        node.get.side_effect = [False, True, 2, False]
         pipeline = self.make_pipeline({'camera': node})
         pipeline.add('flirspinsrc', 'camera')
         pipeline._eos_seen.set()
@@ -77,7 +84,7 @@ class CapturePipelineTests(unittest.TestCase):
     def test_start_tracks_eos_and_wait_checks_all_sources(self):
         nodes = {name: mock.Mock() for name in ('a', 'b')}
         for node in nodes.values():
-            node.get.side_effect = [False, True, True]
+            node.get.side_effect = [False, True, 2, True]
         pipeline = self.make_pipeline(nodes)
         for name in nodes:
             pipeline.add('flirspinsrc', name)

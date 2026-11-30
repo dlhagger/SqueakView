@@ -4,7 +4,13 @@ from pyservicemaker import BatchMetadataOperator, BufferOperator, Probe
 from .callback_guard import NativeCallbackGuard
 
 
-def attach_live_progress(pipeline, config, counts, on_fatal):
+def attach_live_progress(pipeline, config, counts, on_fatal, *, inference_counts=None, mux_counts=None):
+    # Separate inference completion from preview delivery; empty detections
+    # still carry frame metadata and count as completed model work.
+    if mux_counts is not None:
+        pipeline.attach('mux', Probe('live_mux_progress', LiveBatchProgress(mux_counts, on_fatal)))
+    if config.enable_infer and inference_counts is not None:
+        pipeline.attach('infer', Probe('live_inference_progress', LiveBatchProgress(inference_counts, on_fatal)))
     if config.preview_sockets:
         for stream in range(config.num_cameras):
             pipeline.attach(f'preview_queue{stream}', Probe(f'live_progress{stream}',

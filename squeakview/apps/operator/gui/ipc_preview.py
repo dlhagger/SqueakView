@@ -28,7 +28,12 @@ class IpcPreviewController(QtCore.QObject):
         self._retire_timer.timeout.connect(self._reap_retiring)
         self._output = bytearray()
         self._stderr = bytearray()
+        self._queue_sample = {}
         self._ready = False
+
+    @property
+    def queue_sample(self) -> dict:
+        return dict(self._queue_sample)
 
     @property
     def running(self) -> bool:
@@ -47,6 +52,7 @@ class IpcPreviewController(QtCore.QObject):
         self._process = process
         self._output.clear()
         self._stderr.clear()
+        self._queue_sample = {}
         self._ready = False
         process.readyReadStandardOutput.connect(self._output_ready)
         process.readyReadStandardError.connect(self._errors_ready)
@@ -66,6 +72,7 @@ class IpcPreviewController(QtCore.QObject):
     def stop(self) -> None:
         process = self._process
         self._process = None
+        self._queue_sample = {}
         self._ready = False
         if process is None:
             return
@@ -134,6 +141,8 @@ class IpcPreviewController(QtCore.QObject):
                 self._ready = True
                 self._emit("[PREVIEW] embedded IPC preview is playing")
                 self.ready.emit()
+            elif event.get("event") == "queue":
+                self._queue_sample = {**event, "received_monotonic": time.monotonic()}
             elif event.get("event") == "error":
                 detail = str(event.get("detail", "renderer failed"))[:4096]
                 self.stop()
@@ -170,6 +179,7 @@ class IpcPreviewController(QtCore.QObject):
         self._retiring.discard(process)
         if current:
             self._process = None
+            self._queue_sample = {}
             self._ready = False
             detail = self._stderr.decode("utf-8", errors="replace").strip()[-2048:]
             suffix = f": {detail}" if detail else ""

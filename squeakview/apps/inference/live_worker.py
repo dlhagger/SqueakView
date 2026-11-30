@@ -38,15 +38,23 @@ def main():
     ready = threading.Event()
     errors = []
     processed = [0] * config.num_cameras
+    inferred = [0] * config.num_cameras
+    muxed = [0] * config.num_cameras
     resources = None
     wait_thread = None
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
 
+    from .queue_telemetry import sample_live_queues
+
     def status(state, error=None):
         run_context.atomic_write_json(status_path, {"state": state, "error": error,
             "heartbeat_monotonic": None if state == 'initializing' else time.monotonic(),
             "frames_processed": list(processed), "stack_dump_ready": diagnostics.ready,
+            "measurement_schema_version": 1,
+            "queues": sample_live_queues(resources.pipeline if resources is not None and state not in {"completed", "degraded"} else None, config),
+            "mux_frames_received": list(muxed),
+            "inference_frames_completed": list(inferred) if config.enable_infer else None,
             "stack_dump_error": diagnostics.error})
 
     def live_fault(error):
@@ -62,7 +70,8 @@ def main():
         resources = build_pipeline(config, config.run_dir, config.run_dir / "unused.mp4",
             pipeline_factory=CapturePipeline, probe_factory=Probe,
             on_recording_fault=lambda reason: (_ for _ in ()).throw(RuntimeError(reason)))
-        attach_live_progress(resources.pipeline, config, processed, live_fault)
+        attach_live_progress(resources.pipeline, config, processed, live_fault,
+                             inference_counts=inferred, mux_counts=muxed)
         if config.enable_infer:
             import torch
             torch.arange(16, device="cuda").cpu()

@@ -96,7 +96,7 @@ class RunPresentationPolicyTests(unittest.TestCase):
         self.assertEqual(snapshot.sensor_temperature_c, 41.25)
         self.assertEqual(presentation.level, "warning")
         self.assertIn("Frames 11", presentation.text)
-        self.assertIn("Queue 30/4", presentation.text)
+        self.assertNotIn("Queue 30/4", presentation.text)
         self.assertIn("Cam 41.2°C", presentation.text)
         self.assertIn("Disk 123 GB", presentation.text)
 

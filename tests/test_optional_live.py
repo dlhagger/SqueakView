@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 import signal
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -42,7 +43,10 @@ class OptionalLiveTests(unittest.TestCase):
         session = self.session(preview_sockets=(self.root / 'preview.sock',))
         paths = session.prepare()
         self.assertEqual(len(paths), 1)
-        self.assertEqual(paths[0].stat().st_size, 4096 + 65536 + 4)
+        self.assertEqual(paths[0].stat().st_size, 4096 + 4 * ((4096 + 65536 + 4 + 63) // 64 * 64))
+        magic, sequence, closed, slots, stride = struct.unpack('=5Q', paths[0].read_bytes()[:40])
+        self.assertEqual((magic, sequence, closed, slots), (0x53514C4956450002, 0, 0, 4))
+        self.assertEqual(stride % 64, 0)
         config = json.loads((paths[0].parent / 'config.json').read_text())
         self.assertFalse(config['raw_only'])
         self.assertEqual(config['live_mailboxes'], [str(paths[0])])
@@ -234,6 +238,36 @@ class OptionalLiveTests(unittest.TestCase):
         session._temporary.cleanup.assert_not_called()
         self.assertEqual([call.args[0] for call in session.process.send_signal_group.call_args_list],
                          [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
+
+    def test_completed_worker_gets_bounded_exit_grace_without_termination(self):
+        session = self.session()
+        session._stop_requested = True
+        session.state = 'running'
+        session.process = mock.Mock()
+        session.process.wait.side_effect = [subprocess.TimeoutExpired('live', 3), 0]
+        with mock.patch('squeakview.common.run_context.read_live_snapshot',
+                        return_value={'state': 'completed', 'error': None}):
+            session.close()
+        self.assertEqual(session.state, 'completed')
+        self.assertEqual(session.process.wait.call_args_list, [mock.call(timeout=3), mock.call(timeout=7)])
+        session.process.send_signal_group.assert_not_called()
+        session.process.wait.side_effect = None
+        session.process.wait.return_value = 0
+
+    def test_incomplete_worker_does_not_receive_completed_exit_grace(self):
+        session = self.session()
+        session._stop_requested = True
+        session.state = 'running'
+        session.process = mock.Mock()
+        session.process.wait.side_effect = [subprocess.TimeoutExpired('live', 3), -signal.SIGTERM]
+        with mock.patch('squeakview.common.run_context.read_live_snapshot',
+                        return_value={'state': 'running', 'error': None}):
+            session.close()
+        self.assertEqual(session.state, 'degraded')
+        self.assertEqual(session.process.wait.call_args_list, [mock.call(timeout=3), mock.call(timeout=1)])
+        session.process.send_signal_group.assert_called_once_with(signal.SIGTERM)
+        session.process.wait.side_effect = None
+        session.process.wait.return_value = -signal.SIGTERM
         self.assertEqual(session.state, 'degraded')
 
 

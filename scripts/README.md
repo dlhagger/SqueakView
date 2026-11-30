@@ -122,3 +122,49 @@ restored. Rerunning reuses a valid published bundle without downloading it
 again. For an existing incomplete or mismatched bundle, follow the error's
 instruction to move only that bundle directory aside, then rerun the installer;
 the rest of `.venv` can stay in place.
+
+## Measure live inference frame skips
+
+After updating the native plugin with `bash scripts/build_native.sh`, new runs
+include handoff measurements. On a finalized run:
+
+```bash
+uv run --locked python -m squeakview.tools.inference_coverage "/path/to/run"
+```
+
+The command reads existing artifacts and prints JSON; it does not replay video
+or modify scientific data. Coverage uses `_metadata/inference/frames.csv`, not
+`detections.csv`, so frames with no objects count. Startup and shutdown are
+reported outside each camera's first/last mux-frame window. A worker restart or
+stall inside that window is still included.
+
+For adjacent surviving frames, differences in source, publication and reader
+sequence numbers separate failed exports, unread mailbox replacements, and
+losses after the reader but before the mux. The last category includes the
+inference queue, VIC conversion and mux; it does not prove a queue overflow.
+Sequence counters travel only on the optional live copy. The canonical recording
+CSV remains unchanged. The v2 handoff uses four preallocated, independently
+locked slots and retains frames in sequence order. When all slots contain unread
+frames, the oldest unlocked slot is replaced; this remains visible in
+`mailbox_replacements`. No slot lock is ever waited on by recording.
+An old transport is rejected before pipeline start; rebuild native components
+and restart SqueakView after updating.
+
+Existing capture-health snapshots gain cumulative `live_export` counters:
+`offered`, `published`, `lock_busy`, `invalid`, and `errors`. They are sampled on
+the existing health cadence, with final totals on close; they add no per-frame
+disk writes. `live_status.json` additionally counts mux input frames and nvinfer
+output frames separately from the existing preview/output progress counter.
+The inference output counter includes frames with no detections. It is not a
+count of GPU invocations if a model is configured to skip inference intervals.
+
+Read-to-mux timing includes queueing and conversion, not GPU inference duration.
+The downstream 32-frame inference queue and recording flow control are unchanged.
+Old runs remain analyzable for gap counts but cannot retrospectively identify the
+handoff that lost a frame. At 1440x1080 Mono8, the v2 handoff allocates about 6.2 MiB
+per camera, before downstream queues. Allocation happens before acquisition.
+
+Optional-worker shutdown first allows three seconds for process exit. A worker
+that has reported clean completion gets up to seven additional seconds for SDK
+and CUDA interpreter-exit cleanup. A nonzero exit or exhausted grace still marks
+live services degraded; capture integrity is evaluated separately.

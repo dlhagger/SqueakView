@@ -1,7 +1,7 @@
 // Included after attach_flir_frame_meta: the optional process receives exactly
 // the source identity/timestamps, even when it skips replaceable live frames.
 struct GstSqueakLiveSrc { GstPushSrc parent; gchar* path; guint width, height, fps;
-  gint stopping; guint64 sequence; squeakview::LiveMailbox* mailbox; };
+  gint stopping; guint64 sequence, emitted; squeakview::LiveMailbox* mailbox; };
 struct GstSqueakLiveSrcClass { GstPushSrcClass parent; };
 G_DEFINE_TYPE(GstSqueakLiveSrc, gst_squeak_live_src, GST_TYPE_PUSH_SRC)
 
@@ -24,6 +24,7 @@ static void live_get(GObject* object, guint id, GValue* value, GParamSpec*) {
     case 4: g_value_set_uint(value, self->fps); break;
     case 5: g_value_set_boolean(value, g_atomic_int_get(&self->stopping)); break;
     case 6: g_value_set_boolean(value, owning_pipeline_is_null(GST_ELEMENT(self))); break;
+    case 7: g_value_set_uint(value, 2); break;
   }
 }
 static GstCaps* live_get_caps(GstBaseSrc* base, GstCaps* filter) {
@@ -42,6 +43,7 @@ static gboolean live_start(GstBaseSrc* base) {
   auto* self = reinterpret_cast<GstSqueakLiveSrc*>(base);
   g_atomic_int_set(&self->stopping, FALSE);
   self->sequence = 0;
+  self->emitted = 0;
   try { self->mailbox = new squeakview::LiveMailbox(self->path); }
   catch (const std::exception& exc) {
     GST_ELEMENT_ERROR(self, RESOURCE, OPEN_READ, ("Cannot open live mailbox"), ("%s", exc.what()));
@@ -77,8 +79,17 @@ static GstFlowReturn live_create(GstPushSrc* push, GstBuffer** output) {
       GST_BUFFER_PTS(buffer) = frame.header.pts;
       GST_BUFFER_DTS(buffer) = frame.header.pts;
       GST_BUFFER_DURATION(buffer) = frame.header.duration;
+      // Diagnostic identities travel only with the optional copy. Preserve the
+      // source-owned recording ledger and the existing mailbox wire layout.
+      if (!frame.metadata.empty() && frame.metadata.back() == '}') {
+        frame.metadata.insert(frame.metadata.size() - 1,
+            ",\"live_publication_sequence\":" + std::to_string(frame.header.sequence) +
+            ",\"live_read_sequence\":" + std::to_string(self->emitted + 1) +
+            ",\"live_read_monotonic_ns\":" + std::to_string(static_cast<guint64>(g_get_monotonic_time()) * 1000));
+      }
       if (!attach_flir_frame_meta(buffer, frame.metadata)) { gst_buffer_unref(buffer); return GST_FLOW_ERROR; }
       self->sequence = frame.header.sequence;
+      ++self->emitted;
       *output = buffer;
       return GST_FLOW_OK;
     }
@@ -96,7 +107,7 @@ static void gst_squeak_live_src_class_init(GstSqueakLiveSrcClass* klass) {
   auto* object = G_OBJECT_CLASS(klass);
   object->set_property = live_set; object->get_property = live_get; object->finalize = live_finalize;
   auto flags = static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
-  g_object_class_install_property(object, 1, g_param_spec_string("mailbox-path", "Mailbox", "Private latest-frame mailbox", "", flags));
+  g_object_class_install_property(object, 1, g_param_spec_string("mailbox-path", "Live buffer", "Private four-slot live frame buffer", "", flags));
   g_object_class_install_property(object, 2, g_param_spec_uint("width", "Width", "Width", 1, 8192, 1440, flags));
   g_object_class_install_property(object, 3, g_param_spec_uint("height", "Height", "Height", 1, 8192, 1080, flags));
   g_object_class_install_property(object, 4, g_param_spec_uint("fps", "FPS", "Nominal FPS; native PTS preserved", 1, 1000, 30, flags));
@@ -105,12 +116,15 @@ static void gst_squeak_live_src_class_init(GstSqueakLiveSrcClass* klass) {
   g_object_class_install_property(object, 6, g_param_spec_boolean("pipeline-null", "Pipeline NULL",
       "Owning pipeline reached NULL with no pending transition", FALSE,
       static_cast<GParamFlags>(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS)));
+  g_object_class_install_property(object, 7, g_param_spec_uint("live-transport-version", "Live transport version",
+      "Versioned four-slot handoff", 2, 2, 2,
+      static_cast<GParamFlags>(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS)));
   auto* base = GST_BASE_SRC_CLASS(klass);
   base->get_caps = live_get_caps;
   base->start = live_start; base->stop = live_stop; base->unlock = live_unlock;
   GST_PUSH_SRC_CLASS(klass)->create = live_create;
   auto* element = GST_ELEMENT_CLASS(klass);
-  gst_element_class_set_static_metadata(element, "SqueakView optional live source", "Source/Video", "Read replaceable live frames", "SqueakView");
+  gst_element_class_set_static_metadata(element, "SqueakView optional live source", "Source/Video", "Read bounded live frames", "SqueakView");
   auto* caps = gst_caps_from_string("video/x-raw,format=GRAY8,width=[1,8192],height=[1,8192],framerate=[1/1,1000/1]");
   gst_element_class_add_pad_template(element, gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS, caps));
   gst_caps_unref(caps);

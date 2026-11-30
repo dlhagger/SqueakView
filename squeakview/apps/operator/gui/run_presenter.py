@@ -29,6 +29,7 @@ from squeakview.apps.operator.gui.run_presentation import (
     present_run_phase,
     scan_capture_health,
 )
+from squeakview.apps.operator.gui.queue_presentation import scan_queues
 from squeakview.common import run_context
 from squeakview.apps.operator.gui.finalization_overlay import present_finalization as present_stop_progress
 
@@ -194,13 +195,19 @@ class RunLifecycleController(QtCore.QObject):
             else self.view.project.paths.runs
         )
         current_disk_text = disk_free_text(disk_target)
+        panel = getattr(self.view, "queue_panel", None)
+        if panel is not None and run_dir is not None:
+            renderer = getattr(self.view, "_preview_controller", None)
+            panel.set_rows(scan_queues(Path(run_dir),
+                display_sample=getattr(renderer, "queue_sample", {}),
+                active=self.recording_active or self.stop_in_progress))
         if not self.recording_active:
             if self.start_in_progress or self.stop_in_progress:
                 return
             if self.view.run_state_label.text() in {"COMPLETE", "FAILED"}:
                 return
             self.view._set_capture_health(
-                f"Camera --  ·  Queue --  ·  Disk {current_disk_text}"
+                f"Camera --  ·  Disk {current_disk_text}"
             )
             return
         if run_dir is None:

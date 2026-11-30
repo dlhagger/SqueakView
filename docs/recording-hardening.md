@@ -8,8 +8,10 @@ and timestamps can be proven; an unexplained discrepancy is still a failure.
 
 - Capture owns the FLIR sources, frame manifests, admission ledgers, and MP4s.
   Optional inference/preview owns a separate process and its own GIL. A bounded,
-  preallocated `/dev/shm` mailbox holds one latest frame per camera. Neither side
-  waits for the other side's file lock. A failed live setup disables live services.
+  preallocated `/dev/shm` buffer holds four frames per camera. Independent slot
+  locks let publication continue while the reader copies another slot. Neither
+  side waits for a lock; sustained overload replaces the oldest unlocked frame.
+  A failed live setup disables live services.
 - The live watchdog kills an unresponsive worker; capture keeps running. Worker
   output goes to `_metadata/diagnostics/live_processing.log`. State and errors are
   recorded in the run status's `live_services`; its heartbeat is in

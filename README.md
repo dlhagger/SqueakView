@@ -20,8 +20,10 @@ SqueakView treats the compressed camera recording as scientific ground truth:
 
 - The recording branch is non-leaky. It never intentionally drops a frame.
 - Inference and preview run in a disposable process. Camera acquisition exports
-  a replaceable latest frame through a nonblocking shared-memory mailbox.
-  A slow, stalled, or crashed consumer cannot hold the recording producer's lock.
+  frames through a preallocated four-slot shared-memory buffer. Reader and writer
+  lock individual slots without waiting, so copying one frame does not prevent
+  publication into another. A full buffer replaces its oldest unlocked frame;
+  recording never waits for the consumer.
 - Every recorded frame is reconciled against a durable source audit and the
   recording admission ledger.
 - Missed live inference can be recovered later on downstream compute by
@@ -542,6 +544,16 @@ Scientific operation must use `bash squeakview.sh`. Serial capture defaults to
 `/dev/ttyACM0` at 115200 baud; choose the actual device shown by
 `ls /dev/ttyACM*`.
 
+The recording header shows per-camera queue gauges as **current / capacity**
+(in frames): camera transport, recording backlog, live handoff, live input,
+preview output and GUI display. Encoder frames are shown separately as **in
+flight**, because that count has no fixed queue capacity. The recording backlog
+includes frames in transfer to encoder admission, so it is an indicator of
+pressure rather than an exact GStreamer queue length. Gauges update once per
+second; brief peaks may fall between samples. `—` means no measurement, `Off`
+means disabled, and old or completed readings are marked `stale` or `stopped`.
+Hover over a gauge for its meaning. The embedded display currently shows camera 1.
+
 Useful path overrides:
 
 ```bash
@@ -748,7 +760,7 @@ The acquisition and optional live paths are:
 Capture process:
 flirspinsrc → GRAY8 caps → record queue (120 frames / 4 s minimum, non-leaky)
   │    → x264enc (native GRAY8) → h264parse → mp4mux → raw.mp4
-  └─ nonblocking latest-frame mailbox (pixels + original identity/timestamps)
+  └─ nonblocking four-slot frame buffer (pixels + original identity/timestamps)
 
 Optional live process:
 squeakviewlivesrc → inference queue (32 frames, downstream-leaky)

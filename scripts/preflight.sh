@@ -300,10 +300,11 @@ if [ "$CAPTURE_BACKEND" = "flir_direct" ]; then
       && printf '%s' "$FLIR_PROPERTIES" | grep -q 'graceful-eos' \
       && printf '%s' "$FLIR_PROPERTIES" | grep -q 'pipeline-null' \
       && printf '%s' "$FLIR_PROPERTIES" | grep -q 'live-mailbox-path' \
+      && printf '%s' "$FLIR_PROPERTIES" | grep -q 'live-transport-version' \
       && printf '%s' "$FLIR_PROPERTIES" | grep -q 'capture-health-path'; then
       pass "GStreamer element 'flirspinsrc' supports live scientific ledgers"
     else
-      printf '[FAIL] flirspinsrc is stale: live ledgers, native timestamp validation, graceful EOS or NULL-state verification are unavailable; run bash scripts/build_native.sh\n'
+      printf '[FAIL] flirspinsrc is stale: live ledgers, native timestamp validation, v2 live buffer, graceful EOS or NULL-state verification are unavailable; run bash scripts/build_native.sh\n'
       fail=1
     fi
   else

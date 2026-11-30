@@ -13,7 +13,7 @@ import time
 
 from squeakview.common import run_context
 from squeakview.common.run_layout import artifact_path
-from .live_progress import LiveProgressWatchdog, mailbox_sequence
+from .live_progress import LiveProgressWatchdog, mailbox_sequence, initialize_mailbox
 
 
 class OptionalLiveSession:
@@ -73,7 +73,7 @@ class OptionalLiveSession:
                     os.chmod(path, 0o600)
                     # Allocate before triggers start. Never mmap sparse tmpfs
                     # pages that could SIGBUS in the acquisition process.
-                    os.posix_fallocate(handle.fileno(), 0, 4096 + 65536 + pixels)
+                    initialize_mailbox(handle, pixels)
                 paths.append(path)
             self.mailboxes = tuple(paths)
             values = asdict(self.config)
@@ -216,11 +216,14 @@ class OptionalLiveSession:
         if self._thread:
             self._thread.join(timeout=1)
         if self.process:
-            for sig, timeout in ((None, 1), (signal.SIGTERM, 1), (signal.SIGKILL, 0.5)):
+            for sig, timeout in ((None, 3), (signal.SIGTERM, 1), (signal.SIGKILL, 0.5)):
                 if sig and self.process.is_running():
                     self.process.send_signal_group(sig)
                 try:
-                    code = self.process.wait(timeout=timeout)
+                    if sig is None:
+                        code = self._wait_for_clean_exit(timeout)
+                    else:
+                        code = self.process.wait(timeout=timeout)
                     if code and self.state != "degraded":
                         self._report("degraded", f"live processing needed forced shutdown ({code})")
                     elif self.state not in {"degraded", "disabled"}:
@@ -233,3 +236,19 @@ class OptionalLiveSession:
                 return  # Do not remove mapped storage while the consumer lives.
         if self._temporary:
             self._temporary.cleanup()
+
+    def _wait_for_clean_exit(self, timeout):
+        try:
+            return self.process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # A completed pipeline can still be releasing CUDA/SDK resources
+            # during interpreter exit. Allow a bounded extra grace only when
+            # the current worker confirmed a clean pipeline/writer shutdown.
+            try:
+                status = run_context.read_live_snapshot(self.status_path)
+            except Exception:
+                status = None
+            if not isinstance(status, dict) or status.get('state') != 'completed' or status.get('error'):
+                raise
+            self._emit('[LIVE] pipeline completed; allowing up to 7s for worker exit cleanup')
+            return self.process.wait(timeout=7)

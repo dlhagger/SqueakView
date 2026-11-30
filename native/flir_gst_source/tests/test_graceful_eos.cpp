@@ -242,12 +242,99 @@ static void compact_capture_health_contract() {
   g_free(directory);
 }
 
+struct LiveQueueHarness {
+  std::atomic<unsigned> emitted{0}, delivered{0};
+  std::atomic<bool> blocked{false}, release{false}, eos_at_queue{false};
+};
+
+static void live_source_queue_gap() {
+  gchar* path = nullptr;
+  int fd = g_file_open_tmp("squeakview-live-queue-XXXXXX", &path, nullptr);
+  g_assert_cmpint(fd, >=, 0);
+  squeakview::initialize_live_mailbox(fd, 16);
+  close(fd);
+  squeakview::LiveMailbox publisher(path);
+  auto* pipeline = gst_pipeline_new(nullptr);
+  auto* source = GST_ELEMENT(g_object_new(gst_squeak_live_src_get_type(),
+      "mailbox-path", path, "width", 4U, "height", 4U, nullptr));
+  auto* queue = gst_element_factory_make("queue", nullptr);
+  auto* sink = gst_element_factory_make("fakesink", nullptr);
+  g_object_set(queue, "max-size-buffers", 1U, "max-size-bytes", 0U,
+      "max-size-time", static_cast<guint64>(0), "leaky", 2, nullptr);
+  g_object_set(sink, "sync", FALSE, "async", FALSE, "signal-handoffs", TRUE, nullptr);
+  LiveQueueHarness harness;
+  auto* source_pad = gst_element_get_static_pad(source, "src");
+  gst_pad_add_probe(source_pad, GST_PAD_PROBE_TYPE_BUFFER,
+      +[](GstPad*, GstPadProbeInfo*, gpointer value) -> GstPadProbeReturn {
+        ++static_cast<LiveQueueHarness*>(value)->emitted; return GST_PAD_PROBE_OK;
+      }, &harness, nullptr);
+  gst_object_unref(source_pad);
+  auto* queue_pad = gst_element_get_static_pad(queue, "sink");
+  gst_pad_add_probe(queue_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+      +[](GstPad*, GstPadProbeInfo* info, gpointer value) -> GstPadProbeReturn {
+        if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+          static_cast<LiveQueueHarness*>(value)->eos_at_queue = true;
+        return GST_PAD_PROBE_OK;
+      }, &harness, nullptr);
+  gst_object_unref(queue_pad);
+  g_signal_connect(sink, "handoff", G_CALLBACK(+[](GstElement*, GstBuffer* buffer, GstPad*, gpointer value) {
+    auto* h = static_cast<LiveQueueHarness*>(value);
+    const unsigned delivered = ++h->delivered;
+    const auto* meta = gst_buffer_get_nvds_meta(buffer);
+    g_assert_nonnull(meta);
+    const auto* json = static_cast<const char*>(meta->meta_data);
+    if (delivered == 1) {
+      g_assert_nonnull(g_strstr_len(json, -1, "\"live_read_sequence\":1"));
+      h->blocked = true;
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (!h->release && std::chrono::steady_clock::now() < deadline) g_usleep(1000);
+      g_assert_true(h->release.load());
+    } else {
+      // All four frames were read, but the one-frame queue retained only #4.
+      // Publication and reader deltas agree: the gap is downstream of reading.
+      g_assert_cmpuint(delivered, ==, 2);
+      g_assert_nonnull(g_strstr_len(json, -1, "\"source_sequence_index\":3"));
+      g_assert_nonnull(g_strstr_len(json, -1, "\"live_publication_sequence\":4"));
+      g_assert_nonnull(g_strstr_len(json, -1, "\"live_read_sequence\":4"));
+    }
+  }), &harness);
+  gst_bin_add_many(GST_BIN(pipeline), source, queue, sink, nullptr);
+  g_assert_true(gst_element_link_many(source, queue, sink, nullptr));
+  g_assert_cmpint(gst_element_set_state(pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  uint8_t pixels[16]{};
+  for (unsigned i = 0; i < 4; ++i) {
+    g_assert_true(publisher.publish(pixels, 16,
+        "{\"source_sequence_index\":" + std::to_string(i) + "}", 4, 4, i * 33333333ULL, 33333333));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while ((harness.emitted < i + 1 || (i == 0 && !harness.blocked)) &&
+           std::chrono::steady_clock::now() < deadline) g_usleep(1000);
+    g_assert_cmpuint(harness.emitted.load(), ==, i + 1);
+    if (i == 0) g_assert_true(harness.blocked.load());
+  }
+  g_object_set(source, "graceful-eos", TRUE, nullptr);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (!harness.eos_at_queue && std::chrono::steady_clock::now() < deadline) g_usleep(1000);
+  g_assert_true(harness.eos_at_queue.load());
+  harness.release = true;
+  auto* bus = gst_element_get_bus(pipeline);
+  auto* message = gst_bus_timed_pop_filtered(bus, 3 * GST_SECOND,
+      static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+  g_assert_nonnull(message);
+  g_assert_cmpint(GST_MESSAGE_TYPE(message), ==, GST_MESSAGE_EOS);
+  g_assert_cmpuint(harness.delivered.load(), ==, 2);
+  gst_message_unref(message);
+  gst_object_unref(bus);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  unlink(path);
+  g_free(path);
+}
+
 static void live_source_timing_and_eos() {
   gchar* path = nullptr;
   int fd = g_file_open_tmp("squeakview-live-source-XXXXXX", &path, nullptr);
   g_assert_cmpint(fd, >=, 0);
-  g_assert_cmpint(posix_fallocate(fd, 0, squeakview::LIVE_HEADER_CAPACITY +
-      squeakview::LIVE_METADATA_CAPACITY + 16), ==, 0);
+  squeakview::initialize_live_mailbox(fd, 16);
   close(fd);
   squeakview::LiveMailbox publisher(path);
   uint8_t pixels[16]{};
@@ -279,6 +366,14 @@ static void live_source_timing_and_eos() {
     gst_caps_unref(caps);
     g_assert_cmpuint(GST_BUFFER_PTS(buffer), ==, 123456789);
     g_assert_cmpuint(GST_BUFFER_DURATION(buffer), ==, 33333333);
+    const auto* meta = gst_buffer_get_nvds_meta(buffer);
+    g_assert_nonnull(meta);
+    const auto* json = static_cast<const char*>(meta->meta_data);
+    g_assert_nonnull(json);
+    g_assert_nonnull(g_strstr_len(json, -1, "\"source_sequence_index\":42"));
+    g_assert_nonnull(g_strstr_len(json, -1, "\"live_publication_sequence\":1"));
+    g_assert_nonnull(g_strstr_len(json, -1, "\"live_read_sequence\":1"));
+    g_assert_nonnull(g_strstr_len(json, -1, "\"live_read_monotonic_ns\":"));
     ++*static_cast<std::atomic<unsigned>*>(value);
   }), &delivered);
   gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
@@ -331,6 +426,7 @@ int main(int argc, char** argv) {
   g_test_add_func("/flir/health/compact-checkpoint-and-close", compact_capture_health_contract);
   g_test_add_func("/flir/eos/production-boundary", production_eos_boundary);
   g_test_add_func("/live/source/timestamps-and-eos", live_source_timing_and_eos);
+  g_test_add_func("/live/source/slow-consumer-gap-attribution", live_source_queue_gap);
   g_test_add_func("/flir/eos/inflight-free-running", [] { assert_pipeline_drains(1, false); });
   g_test_add_func("/flir/eos/inflight-two-cameras", [] { assert_pipeline_drains(2, false); });
   g_test_add_func("/flir/eos/idle-triggered", [] { assert_pipeline_drains(1, true); });

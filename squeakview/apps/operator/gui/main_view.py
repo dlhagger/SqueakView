@@ -16,6 +16,7 @@ from squeakview.apps.operator.gui.bottle_measurements import BottleMeasurementPa
 from squeakview.apps.operator.gui.dashboard import BehaviorDashboard
 from squeakview.apps.operator.gui.dock_workspace import DockWorkspace, build_layout_menu
 from squeakview.apps.operator.gui.finalization_overlay import FinalizationOverlay
+from squeakview.apps.operator.gui.queue_status import QueueStatusPanel
 from squeakview.apps.operator.gui.preview import AspectRatioPreviewHost, PreviewWidget
 
 
@@ -44,6 +45,7 @@ class MainView:
     run_identity_label: QtWidgets.QLabel
     run_elapsed_label: QtWidgets.QLabel
     capture_health_label: QtWidgets.QLabel
+    queue_panel: QueueStatusPanel
     layout_btn: QtWidgets.QPushButton
     configure_btn: QtWidgets.QPushButton
     run_btn: QtWidgets.QPushButton
@@ -93,7 +95,7 @@ def build_main_view(
     run_identity_label.setObjectName("runIdentity")
     run_elapsed_label = QtWidgets.QLabel("00:00:00", window)
     run_elapsed_label.setObjectName("runElapsed")
-    capture_health_label = QtWidgets.QLabel("Camera --  ·  Queue --  ·  Disk --", window)
+    capture_health_label = QtWidgets.QLabel("Camera --  ·  Disk --", window)
     capture_health_label.setObjectName("captureHealth")
     capture_health_label.setTextInteractionFlags(
         QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
@@ -122,6 +124,9 @@ def build_main_view(
     run_control_layout.addWidget(run_btn, 0)
     run_control_layout.addWidget(stop_btn, 0)
     header_layout.addWidget(run_control, 0)
+    header_layout.setSpacing(6)
+    queue_panel = QueueStatusPanel(window)
+    header_layout.addWidget(queue_panel, 0)
 
     workspace = DockWorkspace(window)
 
@@ -290,6 +295,7 @@ def build_main_view(
         run_identity_label=run_identity_label,
         run_elapsed_label=run_elapsed_label,
         capture_health_label=capture_health_label,
+        queue_panel=queue_panel,
         layout_btn=layout_btn,
         configure_btn=configure_btn,
         run_btn=run_btn,

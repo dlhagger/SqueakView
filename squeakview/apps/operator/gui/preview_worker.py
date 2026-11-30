@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import sys
+import time
 
 
 def _status(event, **fields):
@@ -100,6 +101,15 @@ def main(argv=None) -> int:
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, stop)
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("GStreamer preview failed to enter PLAYING")
+        def sample_queue():
+            try:
+                _status("queue", current=queue.get_property("current-level-buffers"),
+                        capacity=queue.get_property("max-size-buffers"),
+                        monotonic=time.monotonic())
+            except Exception:
+                pass  # Renderer diagnostics cannot interrupt display.
+            return True
+        GLib.timeout_add(1000, sample_queue)
         loop.run()
         return 1 if failed else 0
     except Exception as exc:

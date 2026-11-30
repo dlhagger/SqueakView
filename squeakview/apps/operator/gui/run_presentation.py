@@ -258,7 +258,6 @@ def present_capture_health(
     )
     return CaptureHealthPresentation(
         f"Frames {frame_text}  ·  Gaps {snapshot.gaps}  ·  "
-        f"Queue {snapshot.waiting}/{snapshot.in_flight}  ·  "
         f"Cam {temp_text}  ·  Disk {disk_text}"
         + ("  ·  Live processing unavailable; raw recording continues" if snapshot.live_degraded else ""),
         level,

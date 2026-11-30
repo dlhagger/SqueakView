@@ -31,6 +31,8 @@ class CapturePipeline(Pipeline):
             self._capture_sources.append(name)
             if self[name].get("pipeline-null") is not True:
                 raise RuntimeError("FLIR/live source lacks pipeline NULL verification; rebuild with bash scripts/build_native.sh")
+            if self[name].get("live-transport-version") != 2:
+                raise RuntimeError("FLIR/live source lacks the v2 frame buffer; rebuild with bash scripts/build_native.sh")
         return self
 
     def start(self, on_message=None):

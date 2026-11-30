@@ -82,6 +82,7 @@ enum {
   PROP_GRACEFUL_EOS,
   PROP_LIVE_MAILBOX_PATH,
   PROP_PIPELINE_NULL,
+  PROP_LIVE_TRANSPORT_VERSION,
 };
 
 struct _GstFlirSpinSrc {
@@ -109,6 +110,7 @@ struct _GstFlirSpinSrc {
   FILE* frame_manifest;
   gchar* live_mailbox_path;
   squeakview::LiveMailbox* live_mailbox;
+  guint64 live_offered, live_published, live_busy, live_invalid, live_errors;
   gchar* camera_telemetry_path;
   FILE* camera_telemetry;
   gchar* error_log_path;
@@ -756,6 +758,12 @@ static bool write_capture_health(GstFlirSpinSrc* self, bool closed) {
       << ",\"total_incomplete\":" << self->total_incomplete
       << ",\"total_frame_gap_events\":" << self->total_frame_gaps
       << ",\"total_crc_failures\":" << self->total_crc_failures
+      << ",\"live_export\":{\"schema_version\":1,\"transport_version\":2,\"slots\":" << squeakview::LIVE_SLOTS
+      << ",\"offered\":" << self->live_offered
+      << ",\"published\":" << self->live_published
+      << ",\"lock_busy\":" << self->live_busy
+      << ",\"invalid\":" << self->live_invalid
+      << ",\"errors\":" << self->live_errors << "}"
       << ",\"native_timing_validated\":" << (self->frame_manifest ? "true" : "false")
       << ",\"host_unix_ns\":" << static_cast<guint64>(g_get_real_time()) * 1000
       << ",\"host_monotonic_ns\":" << static_cast<guint64>(g_get_monotonic_time()) * 1000
@@ -982,6 +990,7 @@ static gboolean open_camera(GstFlirSpinSrc* self, std::string& error) {
     g_atomic_int_set(&self->stopping, FALSE);
     g_atomic_int_set(&self->graceful_eos_requested, FALSE);
     self->frame_count = 0;
+    self->live_offered = self->live_published = self->live_busy = self->live_invalid = self->live_errors = 0;
     self->fault_injected = FALSE;
     self->camera_timestamp_base = 0;
     self->last_camera_timestamp_ns = 0;
@@ -1139,6 +1148,9 @@ static void gst_flir_spin_src_get_property(GObject* object, guint prop_id, GValu
   GstFlirSpinSrc* self = GST_FLIR_SPIN_SRC(object);
 
   switch (prop_id) {
+    case PROP_LIVE_TRANSPORT_VERSION:
+      g_value_set_uint(value, 2);
+      break;
     case PROP_PIPELINE_NULL:
       g_value_set_boolean(value, owning_pipeline_is_null(GST_ELEMENT(self)));
       break;
@@ -1795,17 +1807,27 @@ static GstFlowReturn copy_image_to_buffer(
   // The replaceable live view is isolated from recording. Never wait for its
   // consumer, propagate its errors, or export ownership of a recording buffer.
   if (self->live_mailbox) {
+    ++self->live_offered;
     GstMapInfo live_map;
     if (gst_buffer_map(buffer, &live_map, GST_MAP_READ)) {
       try {
-        self->live_mailbox->publish(live_map.data, live_map.size, metadata.str(),
+        const auto result = self->live_mailbox->publish_result(live_map.data, live_map.size, metadata.str(),
             self->actual_width, self->actual_height, pts, self->frame_duration);
+        switch (result) {
+          case squeakview::LivePublishResult::published: ++self->live_published; break;
+          case squeakview::LivePublishResult::busy: ++self->live_busy; break;
+          case squeakview::LivePublishResult::invalid: ++self->live_invalid; break;
+          case squeakview::LivePublishResult::error: ++self->live_errors; break;
+        }
       } catch (const std::exception& exc) {
+        ++self->live_errors;
         GST_WARNING_OBJECT(self, "Optional live export disabled: %s", exc.what());
         delete self->live_mailbox;
         self->live_mailbox = nullptr;
       }
       gst_buffer_unmap(buffer, &live_map);
+    } else {
+      ++self->live_errors;
     }
   }
   *out_buffer = buffer;
@@ -2228,8 +2250,11 @@ static void gst_flir_spin_src_class_init(GstFlirSpinSrcClass* klass) {
           "Request EOS after the current frame without blocking or flushing; reset on acquisition start",
           FALSE, static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_PLAYING)));
   g_object_class_install_property(object_class, PROP_LIVE_MAILBOX_PATH,
-      g_param_spec_string("live-mailbox-path", "Live mailbox", "Optional nonblocking latest-frame export",
+      g_param_spec_string("live-mailbox-path", "Live buffer", "Optional nonblocking four-slot frame export",
           "", static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
+  g_object_class_install_property(object_class, PROP_LIVE_TRANSPORT_VERSION,
+      g_param_spec_uint("live-transport-version", "Live transport version", "Versioned four-slot handoff", 2, 2, 2,
+          static_cast<GParamFlags>(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS)));
   g_object_class_install_property(
       object_class,
       PROP_FAULT_KIND,

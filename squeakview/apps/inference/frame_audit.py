@@ -61,6 +61,7 @@ class FrameCsvOperator(BatchMetadataOperator):
         "payload_crc_valid", "image_status", "source_width", "source_height",
         "source_pixel_format", "metadata_status", "inference_admitted",
     ]
+    LIVE_HEADERS = ["live_publication_sequence", "live_read_sequence", "live_read_monotonic_ns"]
     TELEMETRY_HEADERS = [
         "host_unix_ns", "host_monotonic_ns", "stream_id", "camera_serial",
         "source_sequence_index", "camera_frame_id", "sensor_temperature_c",
@@ -81,6 +82,7 @@ class FrameCsvOperator(BatchMetadataOperator):
         audit_dir: Path | None = None,
         write_audit_sidecars: bool = True,
         max_cameras: int = 16,
+        include_live_handoff: bool = False,
     ):
         super().__init__()
         if int(max_cameras) < 1:
@@ -96,7 +98,8 @@ class FrameCsvOperator(BatchMetadataOperator):
             "w", newline="", buffering=STREAM_LEDGER_BUFFER_BYTES
         )
         self._writer = csv.writer(self._file)
-        self._writer.writerow(self.HEADERS)
+        self._include_live_handoff = bool(include_live_handoff)
+        self._writer.writerow(self.HEADERS + (self.LIVE_HEADERS if self._include_live_handoff else []))
         self._lock = threading.Lock()
         self._closed = False
         self._audit_dir = Path(audit_dir) if audit_dir is not None else path.parent
@@ -356,6 +359,8 @@ class FrameCsvOperator(BatchMetadataOperator):
                         self._value(payload, "source_height"),
                         self._value(payload, "source_pixel_format"), status,
                         self._value(payload, "inference_admitted"),
+                        *([self._value(payload, name) for name in self.LIVE_HEADERS]
+                          if self._include_live_handoff else []),
                     ]
                 )
 

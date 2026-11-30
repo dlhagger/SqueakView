@@ -115,6 +115,7 @@ def build_pipeline(
             inference_dir / "frames.csv",
             write_audit_sidecars=False,
             max_cameras=config.num_cameras,
+            include_live_handoff=bool(config.live_mailboxes),
         )
         pipeline.attach("mux", probe_factory("frames", frames))
         tail, observations = add_inference_tracking_branch(

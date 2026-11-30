@@ -77,3 +77,19 @@ class LiveProgressTests(unittest.TestCase):
         probe = module.LiveBatchProgress([0], faults.append)
         probe.handle_metadata(SimpleNamespace(frame_items=iter([SimpleNamespace(source_id=9)])))
         self.assertIn('unexpected live source', faults[0])
+
+    def test_inference_completion_is_independent_of_preview_delivery_and_detections(self):
+        module = load_inference_module('live_progress_probe')
+        pipeline = mock.Mock()
+        output, inferred, muxed = [0], [0], [0]
+        config = SimpleNamespace(enable_infer=True, preview_sockets=('preview',), num_cameras=1)
+        with mock.patch.object(module, 'Probe', side_effect=lambda name, operator: (name, operator)):
+            module.attach_live_progress(pipeline, config, output, self.fail,
+                                        inference_counts=inferred, mux_counts=muxed)
+        attached = {call.args[0]: call.args[1][1] for call in pipeline.attach.call_args_list}
+        # No object metadata is needed: a frame without detections is completed work.
+        for stage in ('mux', 'infer'):
+            attached[stage].handle_metadata(SimpleNamespace(frame_items=iter([SimpleNamespace(source_id=0)])))
+        self.assertEqual(muxed, [1])
+        self.assertEqual(inferred, [1])
+        self.assertEqual(output, [0])
