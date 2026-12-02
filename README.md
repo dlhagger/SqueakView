@@ -116,6 +116,15 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests
 bash squeakview.sh
 ```
 
+For OS maintenance, run `bash scripts/setup_jetson.sh` between recordings instead.
+Every setup run disables automatic APT updates and unattended upgrade reboots,
+then runs `apt-get update`, `apt-get full-upgrade -y`, and `apt-get autoremove -y`
+before provisioning dependencies. Reboot and smoke-test the updated stack before
+production recording. Apply security updates regularly through this manual path.
+Setup also ensures at least 8 GiB of total shared swap, preserving existing swap
+and allocating only the shortfall. Set `SQUEAKVIEW_SWAP_GIB=12` before the setup
+command to request a different total in GiB; see [swap provisioning](scripts/README.md).
+
 You can also launch from the UV environment:
 
 ```bash
@@ -1057,6 +1066,34 @@ The **Weigh-In** panel groups the left/right bottle measurements and an optional
 mouse body weight in grams. Before **Start Recording**, enter the fluid types,
 initial bottle weights, and mouse weight. Start validates the form and saves
 these entries automatically with the new run; a separate Save is unnecessary.
+
+After a run finishes, click **New Session** in the top bar to prepare another
+recording without restarting the app. It clears the bottle fluids, starting and
+final bottle weights, and previous-run displays while keeping the subject,
+camera, model, and task configuration. Saved recordings and measurements remain
+unchanged. Any unsaved previous-run measurements can be saved, discarded, or
+left in place by cancelling. New Session is unavailable during recording and
+finalization.
+
+Animal weight is remembered **per subject within the project** when Start
+Recording or Save weights commits a measurement. Selecting that subject or
+starting a New Session prefills its last saved weight and shows the original
+weighing date with **carried forward**. Edit the value after weighing; if the
+weight is unchanged, click **Weighed today** to mark a new weighing. Unchanged
+carried values retain their original date and measurement ID across recordings
+and app restarts. Clearing the field omits the weight from that recording while
+keeping the subject's history for later sessions.
+
+The `weigh_in.csv` mouse row keeps the existing `weight_g` column. Its
+`details_json.mouse_weight_measurement` records `measurement_id`, `subject_id`,
+`weight_g`, `measured_at` (with timezone), `source_run`, and `carried_forward`.
+The row's `entered_at_*` fields remain the time it was written into that run;
+they must not be interpreted as a new weighing date for carried values. The run
+manifest also includes this provenance under `bottles.mouse_weight_measurement`.
+Subject history is stored under `profiles/weights/`. Existing recordings are not
+rewritten or automatically imported: older entries without weighing provenance
+keep their date unknown. Weight history starts with measurements saved by this
+version.
 The form is locked during startup, recording, and finalization. After **Stop
 Recording** finishes, enter final bottle weights and click **Save weights**.
 The panel shows the current stage and next action without warning borders.

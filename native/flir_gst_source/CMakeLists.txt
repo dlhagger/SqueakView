@@ -55,12 +55,18 @@ set_target_properties(gstflirspinsrc PROPERTIES
 
 include(CTest)
 if(BUILD_TESTING)
+  find_package(Threads REQUIRED)
+  add_executable(live_metrics_test tests/test_live_metrics.cpp)
+  target_compile_options(live_metrics_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+  target_link_libraries(live_metrics_test PRIVATE Threads::Threads)
+  add_test(NAME live_metrics_accounting COMMAND live_metrics_test)
+  set_tests_properties(live_metrics_accounting PROPERTIES TIMEOUT 10)
   add_executable(live_mailbox_test tests/test_live_mailbox.cpp)
   target_compile_options(live_mailbox_test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
   add_test(NAME live_mailbox_isolation COMMAND live_mailbox_test)
   set_tests_properties(live_mailbox_isolation PROPERTIES TIMEOUT 10)
   add_executable(flir_source_eos_test tests/test_graceful_eos.cpp)
-  add_dependencies(flir_source_eos_test live_mailbox_test)
+  add_dependencies(flir_source_eos_test live_mailbox_test live_metrics_test)
   target_include_directories(flir_source_eos_test SYSTEM PRIVATE
     /opt/spinnaker/include
     "${DEEPSTREAM_INCLUDES}"

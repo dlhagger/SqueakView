@@ -28,3 +28,15 @@ def sample_live_queues(pipeline, config):
             queues[key] = sample
         cameras.append(queues)
     return cameras
+
+
+def native_live_metrics_available():
+    """A stale optional plugin must not disable otherwise working inference."""
+    try:
+        import gi
+        gi.require_version('Gst', '1.0')
+        from gi.repository import Gst
+        Gst.init(None)
+        return Gst.ElementFactory.find('squeakviewlivemetrics') is not None
+    except Exception:
+        return False

@@ -172,18 +172,32 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
         layout.addWidget(self.right_final_weight_edit, 4, 3)
 
         self.mouse_weight_edit = self._make_weight_edit("optional")
-        self.mouse_weight_edit.setToolTip("Mouse body weight in grams for this run (optional).")
+        self.mouse_weight_edit.setToolTip("Last weight is remembered per subject. Edit after weighing, or leave the carried value unchanged.")
+        self.weight_subject = None
+        self._mouse_weight_measurement = None
+        self._legacy_mouse_weight = None
         layout.addWidget(QtWidgets.QLabel("Mouse weight (g)", self), 5, 0, 1, 2)
         layout.addWidget(self.mouse_weight_edit, 5, 2)
+        self.reweigh_button = QtWidgets.QPushButton('Weighed today', self)
+        self.reweigh_button.setObjectName('secondaryButton')
+        self.reweigh_button.setToolTip('Record a new weighing today, even if the weight is unchanged. Saved at Start Recording or Save weights.')
+        self.reweigh_button.clicked.connect(self.mark_weighed_today)
+        self.reweigh_button.setEnabled(False)
+        layout.addWidget(self.reweigh_button, 5, 3)
+        self.weight_source_label = QtWidgets.QLabel('', self)
+        self.weight_source_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.weight_source_label.setWordWrap(True)
+        self.weight_source_label.setStyleSheet('color: #aeb8d8; font-size: 12px;')
+        layout.addWidget(self.weight_source_label, 6, 0, 1, 4)
 
         self.save_button = QtWidgets.QPushButton("Save weights", self)
         self.save_button.setObjectName("primaryButton")
         self.save_button.clicked.connect(self.save_requested.emit)
-        layout.addWidget(self.save_button, 6, 0, 1, 4)
+        layout.addWidget(self.save_button, 7, 0, 1, 4)
         self.lick_status_label = QtWidgets.QLabel("Lickometer: unavailable until recording", self)
         self.lick_status_label.setObjectName("bottleLickStatus")
         self.lick_status_label.setWordWrap(True)
-        layout.addWidget(self.lick_status_label, 8, 0, 1, 4)
+        layout.addWidget(self.lick_status_label, 9, 0, 1, 4)
         self.swap_button = QtWidgets.QPushButton("Swap Bottles…", self)
         self.swap_button.setEnabled(False)
         swap_row = QtWidgets.QHBoxLayout()
@@ -192,7 +206,7 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
         self.check_status_button.setEnabled(False)
         swap_row.addWidget(self.check_status_button)
         swap_row.addStretch()
-        layout.addLayout(swap_row, 9, 0, 1, 4)
+        layout.addLayout(swap_row, 10, 0, 1, 4)
         self.history_toggle = QtWidgets.QToolButton(self)
         self.history_toggle.setObjectName("bottleHistoryToggle")
         self.history_toggle.setText("Bottle tools and history")
@@ -224,10 +238,10 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
         self.edit_history_button.setEnabled(False)
         self.edit_history_button.setProperty("compact", True)
         self.history_toggle.toggled.connect(self._toggle_history)
-        layout.addWidget(self.history_toggle, 7, 0, 1, 4)
-        layout.addWidget(self.history_table, 10, 0, 1, 4)
-        layout.addWidget(self.history_empty, 10, 0, 1, 4)
-        layout.addWidget(self.edit_history_button, 11, 0, 1, 4)
+        layout.addWidget(self.history_toggle, 8, 0, 1, 4)
+        layout.addWidget(self.history_table, 11, 0, 1, 4)
+        layout.addWidget(self.history_empty, 11, 0, 1, 4)
+        layout.addWidget(self.edit_history_button, 12, 0, 1, 4)
         self.history_navigation = QtWidgets.QWidget(self)
         navigation = QtWidgets.QHBoxLayout(self.history_navigation)
         navigation.setContentsMargins(0, 0, 0, 0)
@@ -242,7 +256,7 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
                 widget.setProperty("compact", True)
                 navigation.addWidget(widget)
         self.history_navigation.hide()
-        layout.addWidget(self.history_navigation, 12, 0, 1, 4)
+        layout.addWidget(self.history_navigation, 13, 0, 1, 4)
         self._history_count = 0
         self._history_page = None
         self._history_offset = 0
@@ -262,6 +276,7 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
                 edit = getattr(self, f"{side}_{phase}_weight_edit")
                 edit.textChanged.connect(lambda _text, side=side, phase=phase: self._measurement_edited(side, phase))
         self.mouse_weight_edit.textChanged.connect(lambda _text: self._measurement_edited("mouse", "weight"))
+        self.mouse_weight_edit.textChanged.connect(self._mouse_weight_changed)
         layout.setColumnStretch(1, 1)
         layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
         self.setSizePolicy(
@@ -412,7 +427,7 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
                 if strict:
                     raise ValueError("Mouse weight must be greater than zero.")
                 weight = None
-            return {"mouse_weight_g": weight}
+            return self._with_weight_provenance({"mouse_weight_g": weight})
         sides = {
             "left": BottleSideInput(
                 fluid=self.left_fluid_combo.currentText(),
@@ -433,6 +448,56 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
         )
         if include_final and self._current_bottle_ids:
             payload["current_bottle_ids"] = dict(self._current_bottle_ids)
+        return self._with_weight_provenance(payload)
+
+    def set_subject_weight(self, subject, measurement, *, weight=None, carried_forward=True):
+        from squeakview.common.subject_weights import validate_measurement
+        self.weight_subject = subject
+        self._mouse_weight_measurement = validate_measurement(measurement, subject_id=subject)
+        if self._mouse_weight_measurement is not None:
+            self._mouse_weight_measurement['carried_forward'] = carried_forward
+            weight = self._mouse_weight_measurement['weight_g']
+        self._legacy_mouse_weight = weight if self._mouse_weight_measurement is None else None
+        with QtCore.QSignalBlocker(self.mouse_weight_edit):
+            self.mouse_weight_edit.setText('' if weight is None else f'{weight:.6f}'.rstrip('0').rstrip('.'))
+        self._form_edits.discard(('mouse', 'weight'))
+        self._update_weight_source()
+
+    def _mouse_weight_changed(self, _text):
+        from squeakview.common.subject_weights import new_measurement
+        self._mouse_weight_measurement = None
+        self._legacy_mouse_weight = None
+        weight = parse_weight(self.mouse_weight_edit.text(), 'Mouse weight', strict=False)
+        if self.weight_subject and weight is not None and weight > 0:
+            self._mouse_weight_measurement = new_measurement(self.weight_subject, weight)
+        self._update_weight_source()
+
+    def mark_weighed_today(self):
+        if not self.mouse_weight_edit.isEnabled():
+            return
+        self._mouse_weight_changed(self.mouse_weight_edit.text())
+        if self._mouse_weight_measurement is not None:
+            self._measurement_edited('mouse', 'weight')
+
+    def _update_weight_source(self):
+        record = self._mouse_weight_measurement
+        if record is not None:
+            from datetime import datetime
+            date = datetime.fromisoformat(record['measured_at']).astimezone().strftime('%b %d, %Y')
+            text = (f'Last weighed {date} · carried forward for {record["subject_id"]}'
+                    if record['carried_forward'] else f'Weighed {date} · new measurement for {record["subject_id"]}')
+        else:
+            text = ('Weighing date unavailable (older recording).' if self._legacy_mouse_weight is not None
+                    else 'No weight entered for this recording; saved subject history is retained.')
+        self.weight_source_label.setText(text)
+        weight = parse_weight(self.mouse_weight_edit.text(), 'Mouse weight', strict=False)
+        self.reweigh_button.setEnabled(bool(self.weight_subject and self.mouse_weight_edit.isEnabled()
+                                           and weight is not None and weight > 0))
+
+    def _with_weight_provenance(self, payload):
+        record = self._mouse_weight_measurement
+        if record is not None and payload.get('mouse_weight_g') == record['weight_g']:
+            payload['mouse_weight_measurement'] = dict(record)
         return payload
 
     def set_run_state(self, state: str) -> None:
@@ -467,6 +532,7 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
             getattr(self, f"{side}_final_weight_edit").setPlaceholderText(
                 "After Stop" if (active and not validating) or self._run_state == "ready" else "final")
         self.mouse_weight_edit.setEnabled(not active)
+        self._update_weight_source()
         self.save_button.setText("Saved" if self._save_acknowledged else "Save weights")
         self.save_button.setEnabled(not active and self._run_state != "ready" and not self._save_acknowledged)
         self.save_button.setVisible((not active or validating) and self._run_state != "ready")
@@ -483,6 +549,24 @@ class BottleMeasurementPanel(QtWidgets.QGroupBox):
         self.right_final_weight_edit.clear()
         self._saved_final_weights = {"left": "", "right": ""}
         self._form_edits.difference_update({("left", "final"), ("right", "final")})
+
+    def clear_for_new_session(self) -> None:
+        """Clear the next recording's form after its old run has been detached."""
+        for side in ('left', 'right'):
+            for field in ('fluid_combo', 'initial_weight_edit', 'final_weight_edit'):
+                widget = getattr(self, f'{side}_{field}')
+                with QtCore.QSignalBlocker(widget):
+                    if field == 'fluid_combo':
+                        widget.setCurrentText('')
+                    else:
+                        widget.clear()
+        self.mouse_weight_edit.clear()
+        self._completion_pending = False
+        self._form_edits.clear()
+        self._saved_final_weights = {'left': '', 'right': ''}
+        self._save_acknowledged = False
+        self.set_run_state('ready')
+        self.set_status('Enter fluids and starting weights. Start Recording saves them automatically.')
 
     def mark_saved(self) -> None:
         self._form_edits.clear()

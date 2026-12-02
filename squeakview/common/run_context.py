@@ -283,6 +283,7 @@ def normalize_bottle_measurements(
 
 
 def build_bottle_summary(bottles: dict[str, Any] | None, *, updated_at: str | None = None) -> dict[str, Any]:
+    from .subject_weights import METADATA_KEY, validate_measurement
     normalized = normalize_bottle_measurements(bottles)
     source = bottles if isinstance(bottles, Mapping) else {}
     mouse_weight = _optional_float(source.get("mouse_weight_g"))
@@ -323,6 +324,8 @@ def build_bottle_summary(bottles: dict[str, Any] | None, *, updated_at: str | No
         "schema_version": "1.0",
         "updated_at": updated_at or _now_iso(),
         "mouse_weight_g": mouse_weight,
+        **({METADATA_KEY: validate_measurement(source[METADATA_KEY], weight=mouse_weight)}
+           if source.get(METADATA_KEY) is not None and mouse_weight is not None else {}),
         "complete": complete,
         "missing_fields": missing_fields,
         "warnings": warnings,
@@ -357,6 +360,7 @@ def _same_bottle_measurement(existing: dict[str, str] | None, row: dict[str, str
 
 
 def write_bottle_artifacts(run_dir: Path, bottles: dict[str, Any] | None) -> dict[str, Any]:
+    from .subject_weights import weight_fields
     from .measurements import validate_bottle_inputs
     validate_bottle_inputs(bottles)
     artifacts = run_artifacts(run_dir)
@@ -367,12 +371,13 @@ def write_bottle_artifacts(run_dir: Path, bottles: dict[str, Any] | None) -> dic
         summary["measurements"] = "weigh_in.csv"
     if uses_compact_metadata(run_dir):
         from squeakview.common.run_outputs import write_weigh_in
-        write_weigh_in(run_dir, {**summary["sides"], "mouse_weight_g": summary["mouse_weight_g"]})
+        write_weigh_in(run_dir, {**summary["sides"], **weight_fields(summary)})
         return summary
     setup = {
         "schema_version": "1.0",
         "updated_at": updated_at,
         "mouse_weight_g": summary["mouse_weight_g"],
+        **weight_fields(summary),
         "measurements": artifacts.bottle_measurements_csv.name,
         "summary": artifacts.bottle_summary_json.relative_to(run_dir).as_posix(),
         "sides": {
@@ -429,7 +434,7 @@ def write_bottle_artifacts(run_dir: Path, bottles: dict[str, Any] | None) -> dic
     atomic_write_json(artifacts.bottle_setup_json, setup)
     if is_primary_layout(run_dir):
         from squeakview.common.run_outputs import write_weigh_in
-        write_weigh_in(run_dir, {**summary["sides"], "mouse_weight_g": summary["mouse_weight_g"]})
+        write_weigh_in(run_dir, {**summary["sides"], **weight_fields(summary)})
     else:
         atomic_write_text(artifacts.bottle_measurements_csv, "".join(lines))
     atomic_write_json(artifacts.bottle_summary_json, summary)
@@ -444,18 +449,22 @@ def bottle_summary(run_dir: Path) -> dict[str, Any]:
     state = load_swap_state(run_dir)
     current = dict(state["current"]) if state else {}
     mouse_weight = None
+    weight_measurement = None
     weigh_path = artifact_path(run_dir, "weigh_in.csv")
     records = csv.DictReader(bounded_csv_lines(weigh_path)) if weigh_path.exists() else ()
     for row in records:
         if row.get("record_type") in (None, "", "measurement"):
             if row.get("measurement_type") == "mouse":
                 mouse_weight = _optional_float(row.get("weight_g"))
+                details = json.loads(row.get('details_json') or '{}')
+                weight_measurement = details.get('mouse_weight_measurement')
             elif not state and row.get("side") in ("left", "right"):
                 side = current.setdefault(row["side"], {})
                 side.update(fluid=row.get("fluid", ""), note=row.get("note", ""))
                 if row.get("phase") in ("initial", "final"):
                     side[row["phase"] + "_weight_g"] = _optional_float(row.get("weight_g"))
-    summary = build_bottle_summary({**current, "mouse_weight_g": mouse_weight})
+    summary = build_bottle_summary({**current, "mouse_weight_g": mouse_weight,
+                                    'mouse_weight_measurement': weight_measurement})
     summary["measurements"] = "weigh_in.csv"
     if state:
         summary["complete"] = all(entry.get("fluid") and entry.get("initial_weight_g") is not None and entry.get("final_weight_g") is not None for entry in [*state["history"], *state["current"].values()])
@@ -465,8 +474,9 @@ def bottle_summary(run_dir: Path) -> dict[str, Any]:
 
 def bottle_setup(run_dir: Path) -> dict[str, Any]:
     if uses_compact_metadata(run_dir):
+        from .subject_weights import weight_fields
         summary = bottle_summary(run_dir)
-        return {"mouse_weight_g": summary["mouse_weight_g"], "sides": summary["sides"]}
+        return {**weight_fields(summary), "sides": summary["sides"]}
     return read_json(run_artifacts(run_dir).bottle_setup_json)
 
 

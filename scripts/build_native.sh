@@ -83,4 +83,14 @@ for property in capture-health-path frame-manifest-path camera-telemetry-path er
       ;;
   esac
 done
+if ! GST_PLUGIN_PATH="$APP_ROOT/native/flir_gst_source/build:$DEEPSTREAM_SDK/lib/gst-plugins${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}" \
+  gst-inspect-1.0 squeakviewosd >/dev/null; then
+  printf '[FAIL] Native preview overlay is unavailable; rebuild native components.\n' >&2
+  exit 1
+fi
+if ! GST_PLUGIN_PATH="$APP_ROOT/native/flir_gst_source/build:$DEEPSTREAM_SDK/lib/gst-plugins${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}" \
+  gst-inspect-1.0 squeakviewlivemetrics >/dev/null; then
+  printf '[FAIL] Native live-performance measurements are unavailable; rebuild native components.\n' >&2
+  exit 1
+fi
 printf '[PASS] Native FLIR and DeepStream components built successfully.\n'

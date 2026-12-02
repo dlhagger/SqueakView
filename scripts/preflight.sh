@@ -291,6 +291,17 @@ check_ffmpeg_decode_path
 if [ "$CAPTURE_BACKEND" = "flir_direct" ]; then
   if gst-inspect-1.0 flirspinsrc >/dev/null 2>&1; then
     pass "GStreamer element 'flirspinsrc' is available"
+    if gst-inspect-1.0 squeakviewosd >/dev/null 2>&1; then
+      pass "Native preview overlay is available"
+    else
+      printf '[FAIL] Native preview overlay missing: run bash scripts/build_native.sh\n'
+      fail=1
+    fi
+    if gst-inspect-1.0 squeakviewlivemetrics >/dev/null 2>&1; then
+      pass "Native live-performance measurements are available"
+    else
+      printf '[INFO] Live-performance measurements unavailable; rebuild native components to enable them. Capture/inference remain available.\n'
+    fi
     FLIR_PROPERTIES="$(gst-inspect-1.0 flirspinsrc 2>/dev/null)"
     if printf '%s' "$FLIR_PROPERTIES" | grep -q 'frame-manifest-path' \
       && printf '%s' "$FLIR_PROPERTIES" | grep -q 'camera-telemetry-path' \

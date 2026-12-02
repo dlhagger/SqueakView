@@ -76,6 +76,12 @@ export SQUEAKVIEW_DEEPSTREAM_SDK="$DEEPSTREAM_SDK"
 printf '[INFO] Detected DeepStream %s: %s (parser: %s)\n' "$DEEPSTREAM_VERSION" "$DEEPSTREAM_SDK" "$PARSER_VARIANT"
 printf '[INFO] DeepStream headers: %s\n' "$DEEPSTREAM_INCLUDES"
 
+SWAP_TARGET_GIB="${SQUEAKVIEW_SWAP_GIB:-8}"
+if [[ ! "$SWAP_TARGET_GIB" =~ ^[1-9][0-9]{0,3}$ ]] || (( SWAP_TARGET_GIB > 1024 )); then
+  printf '[FAIL] SQUEAKVIEW_SWAP_GIB must be an integer from 1 to 1024.\n' >&2
+  exit 2
+fi
+
 PROJECTS_PARENT_RAW="${SQUEAKVIEW_PROJECTS_DIR:-$TARGET_USER_HOME/Documents/SqueakView Projects}"
 case "$PROJECTS_PARENT_RAW" in
   /*) ;;
@@ -116,12 +122,25 @@ else
   printf '[PASS] Created project parent: %s\n' "$PROJECTS_PARENT"
 fi
 
-step 2 'Install system packages'
+step 2 'Disable automatic APT updates and update system packages'
+"${AS_ROOT[@]}" install -d -m 0755 /etc/apt/apt.conf.d
+"${AS_ROOT[@]}" install -m 0644 "$ROOT/scripts/apt/99squeakview-manual-updates" /etc/apt/apt.conf.d/99squeakview-manual-updates
+# Stop scheduling background APT work. Do not interrupt an upgrade already running;
+# APT's normal locks serialize the explicit maintenance commands below.
+"${AS_ROOT[@]}" systemctl mask --now apt-daily.timer apt-daily-upgrade.timer
+"${AS_ROOT[@]}" systemctl daemon-reload
+"${AS_ROOT[@]}" systemctl reset-failed apt-daily.timer apt-daily-upgrade.timer
+printf '[PASS] Automatic APT updates and unattended upgrade reboots disabled.\n'
+printf '[INFO] Running explicit system maintenance: update, full-upgrade, autoremove.\n'
+printf '[INFO] Run setup only between recordings; reboot and validate afterward.\n'
+"${AS_ROOT[@]}" apt-get update
+"${AS_ROOT[@]}" apt-get full-upgrade -y
+"${AS_ROOT[@]}" apt-get autoremove -y
+
 printf '[INFO] Media:     VLC, FFmpeg, and ffprobe\n'
 printf '[INFO] Build:     C/C++ toolchain, CMake, and pkg-config\n'
 printf '[INFO] GStreamer: tools, plugins, and development libraries\n'
 printf '[INFO] Package installation may request your sudo password.\n'
-"${AS_ROOT[@]}" apt-get update
 "${AS_ROOT[@]}" apt-get install -y \
   ffmpeg \
   vlc \
@@ -165,6 +184,9 @@ mapfile -t TENSORRT_RUNTIME_PACKAGES <<< "$TENSORRT_RUNTIME_SPECS"
 printf '[PASS] VLC is installed.\n'
 printf '[PASS] FFmpeg/ffprobe is installed.\n'
 printf '[PASS] Build tools and GStreamer dependencies are installed.\n'
+
+printf '[INFO] Ensuring shared swap headroom (existing swap is preserved).\n'
+"${AS_ROOT[@]}" python3 "$ROOT/scripts/setup_swap.py" --target-gib "$SWAP_TARGET_GIB"
 
 # Configure serial permissions before compilation so a failed native build
 # cannot skip this device-provisioning step.

@@ -172,6 +172,28 @@ class OperatorBackend:
     def runtime_config(self) -> process.LaunchConfig:
         return self.launch_cfg
 
+    def new_session(self) -> None:
+        """Detach a closed run without modifying any of its saved artifacts."""
+        if not self._finalize_lock.acquire(blocking=False):
+            raise RuntimeError('Wait for recording finalization before starting a new session.')
+        try:
+            if (self._state_machine.phase not in {RunPhase.IDLE, RunPhase.FINALIZED, RunPhase.FAILED}
+                    or self.state.any_running() or self.state.serial is not None
+                    or not self._run_finalized):
+                raise RuntimeError('Stop and finalize the recording before starting a new session.')
+            self.state = RunState()
+            self.launch_cfg = replace(self.launch_cfg, run_dir=None, bottles={})
+            self._state_machine.reset()
+            self._last_error = None
+            self._run_started_at = None
+            self._bottle_swap = None
+            self._bottle_last_snapshot = {}
+            self._bottle_last_controller = None
+            self._bottle_support_checked = False
+            self._publish_event('phase_changed', message='Ready for a new session.')
+        finally:
+            self._finalize_lock.release()
+
     @property
     def acquisition_owner(self) -> str:
         """Immutable provenance for the process that owns acquisition."""
@@ -522,7 +544,40 @@ class OperatorBackend:
         )
 
     def _write_bottle_measurements(self, run_dir: Path, bottles: dict[str, Any] | None) -> dict[str, Any]:
+        from squeakview.common.subject_weights import (
+            METADATA_KEY, SubjectWeightStore, new_measurement, validate_measurement,
+        )
+        from squeakview.common.measurements import validate_bottle_inputs, weight_value
+        validate_bottle_inputs(bottles)
+        bottles = dict(bottles or {})
+        previous = run_context.bottle_summary(run_dir) or {}
+        weight = weight_value(bottles.get('mouse_weight_g'), 'Mouse weight', positive=True)
+        identity = run_context.read_live_snapshot(artifact_path(run_dir, 'run_manifest.json'))
+        if not identity.get('mouse_id'):
+            identity = run_context.read_live_snapshot(run_context.status_path(run_dir))
+        subject = identity.get('mouse_id')
+        measurement = None
+        if weight is not None and isinstance(subject, str) and subject.strip():
+            measurement = bottles.get(METADATA_KEY)
+            if measurement is None:
+                if previous.get('mouse_weight_g') == weight:
+                    # Retain unknown dates on unchanged legacy measurements.
+                    measurement = previous.get(METADATA_KEY)
+                else:
+                    measurement = new_measurement(subject, weight)
+            if measurement is not None:
+                measurement = validate_measurement(measurement, weight=weight, subject_id=subject)
+                old = previous.get(METADATA_KEY) or {}
+                if not measurement['source_run'] and old.get('measurement_id') == measurement['measurement_id']:
+                    measurement['source_run'] = old.get('source_run')
+                if not measurement['source_run'] and not measurement['carried_forward']:
+                    measurement['source_run'] = run_dir.name
+                bottles[METADATA_KEY] = measurement
+        elif weight is None:
+            bottles.pop(METADATA_KEY, None)
         summary = run_context.write_bottle_artifacts(run_dir, bottles)
+        if measurement is not None:
+            SubjectWeightStore(self.runtime_context.project.paths.profiles).remember(measurement)
         service = getattr(self, "_bottle_swap", None)
         if service is not None and service.run_dir == run_dir:
             history = service.snapshot()
@@ -567,9 +622,13 @@ class OperatorBackend:
                 # or attach an old bottle's final weight to its replacement.
                 supplied = bottles or {}
                 merged = dict(run_context.bottle_summary(target) or {})
-                merged = {"mouse_weight_g": merged.get("mouse_weight_g"), **current["current"]}
+                from squeakview.common.subject_weights import weight_fields
+                merged = {**weight_fields(merged), **current["current"]}
                 if "mouse_weight_g" in supplied:
                     merged["mouse_weight_g"] = supplied["mouse_weight_g"]
+                    # A newly entered weighing owns its own provenance.
+                    merged.pop('mouse_weight_measurement', None)
+                    merged.update(weight_fields(supplied))
                 if self._state_machine.phase in {RunPhase.FINALIZED, RunPhase.FAILED}:
                     ids = supplied.get("current_bottle_ids", {})
                     for side in ("left", "right"):

@@ -11,6 +11,7 @@ import time
 
 from squeakview.common import run_context
 from squeakview.common.run_layout import artifact_path
+from squeakview.common.stop_signal import StopSignal
 from .contracts import InferenceConfig
 
 
@@ -34,6 +35,7 @@ def main():
     from .live_diagnostics import LiveWorkerDiagnostics
     diagnostics = LiveWorkerDiagnostics(status_path.parent)
     stop = threading.Event()
+    stop_signal = StopSignal()
     finished = threading.Event()
     ready = threading.Event()
     errors = []
@@ -43,15 +45,20 @@ def main():
     resources = None
     wait_thread = None
     for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: stop.set())
+        signal.signal(sig, stop_signal)
 
     from .queue_telemetry import sample_live_queues
+    from .live_performance import LivePerformanceRecorder
+    performance = LivePerformanceRecorder(status_path.parent, config.num_cameras)
 
     def status(state, error=None):
+        measurement = performance.sample(resources.pipeline if resources is not None else None, state)
+        performance.record(measurement)
         run_context.atomic_write_json(status_path, {"state": state, "error": error,
             "heartbeat_monotonic": None if state == 'initializing' else time.monotonic(),
             "frames_processed": list(processed), "stack_dump_ready": diagnostics.ready,
             "measurement_schema_version": 1,
+            "performance": measurement,
             "queues": sample_live_queues(resources.pipeline if resources is not None and state not in {"completed", "degraded"} else None, config),
             "mux_frames_received": list(muxed),
             "inference_frames_completed": list(inferred) if config.enable_infer else None,
@@ -98,13 +105,15 @@ def main():
         wait_thread = threading.Thread(target=wait, daemon=True)
         wait_thread.start()
         started = time.monotonic()
-        while not stop.wait(1):
+        while not stop_signal.wait(stop, 1):
             if not ready.is_set() and time.monotonic() - started > 45:
                 raise RuntimeError("live pipeline did not become ready")
             status("running" if ready.is_set() else "starting")
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
     finally:
+        # Outside the signal callback: wake ordinary workers before EOS drain.
+        stop.set()
         if resources is not None:
             # If vendor teardown holds the GIL, the acquisition process's
             # independent watchdog kills this optional process.
@@ -121,6 +130,9 @@ def main():
             except Exception as exc:
                 errors.append(f"live cleanup: {exc}")
         status("degraded" if errors else "completed", "; ".join(errors) or None)
+        performance.close()
+        if performance.error or performance.dropped:
+            status("degraded" if errors else "completed", "; ".join(errors) or None)
         if errors:
             print("; ".join(errors), flush=True)
             # Avoid running atexit writers against undrained native callbacks.

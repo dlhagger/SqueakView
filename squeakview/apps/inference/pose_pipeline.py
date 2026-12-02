@@ -406,7 +406,7 @@ class ObservationOperator(BatchMetadataOperator):
 
     def _decorate(self, batch_meta, frame_meta, object_meta, pose, track_id, predicted) -> None:
         color = self._color(track_id, int(object_meta.class_id))
-        object_meta.rect_params.border_width = 1 if predicted else 2
+        object_meta.rect_params.border_width = 2 if predicted else 3
         object_meta.rect_params.border_color = color
         spec = self.schema.class_spec(int(object_meta.class_id))
         label = spec.name if spec else f"class_{object_meta.class_id}"
@@ -414,14 +414,20 @@ class ObservationOperator(BatchMetadataOperator):
         confidence = pose.get("detector_confidence") if pose else object_meta.tracker_confidence
         try:
             text = object_meta.text_params
-            text.display_text = f"{label}{track_label} {float(confidence):.2f}".encode("ascii")
+            text.display_text = f"{label}{track_label} {float(confidence):.2f}"
             text.x_offset = max(0, int(object_meta.rect_params.left))
-            text.y_offset = max(0, int(object_meta.rect_params.top) - 18)
-            text.font.name = osd.FontFamily.Serif
-            text.font.size = 11
-            text.font.color = color
-            text.set_bg_color = True
-            text.bg_color = osd.Color(0.0, 0.0, 0.0, 0.65)
+            # nvosdbin also anchors object labels 30 pixels above the box.
+            text.y_offset = max(0, int(object_meta.rect_params.top) - 30)
+            text.font_params.name = osd.FontFamily.Serif
+            # The native-resolution overlay is scaled down with the preview.
+            # Keep labels readable in the operator's smaller video panel.
+            text.font_params.size = 18
+            # Match YOLO's filled box-color label with contrasting text.
+            luminance = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b
+            text.font_params.color = (osd.Color(0.067, 0.122, 0.408, 1.0)
+                                      if luminance > 150 / 255 else osd.Color(1.0, 1.0, 1.0, 1.0))
+            text.set_bg_clr = True
+            text.text_bg_clr = color
         except Exception:
             pass
         if not pose:

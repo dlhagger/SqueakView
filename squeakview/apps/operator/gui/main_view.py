@@ -34,6 +34,7 @@ class MainViewCallbacks:
     save_bottles: Callable[[], None]
     copy_events: Callable[[], None]
     open_run_folder: Callable[[], None]
+    new_session: Callable[[], None] = lambda: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,7 @@ class MainView:
     queue_panel: QueueStatusPanel
     layout_btn: QtWidgets.QPushButton
     configure_btn: QtWidgets.QPushButton
+    new_session_btn: QtWidgets.QPushButton
     run_btn: QtWidgets.QPushButton
     stop_btn: QtWidgets.QPushButton
     preview: PreviewWidget
@@ -111,6 +113,11 @@ def build_main_view(
     configure_btn = QtWidgets.QPushButton("Configure…", window)
     configure_btn.setObjectName("secondaryButton")
     configure_btn.clicked.connect(callbacks.configure)
+    new_session_btn = QtWidgets.QPushButton("New Session", window)
+    new_session_btn.setObjectName("secondaryButton")
+    new_session_btn.setToolTip("Clear the entry form for a fresh recording; saved runs are preserved")
+    new_session_btn.setEnabled(False)
+    new_session_btn.clicked.connect(callbacks.new_session)
     run_btn = QtWidgets.QPushButton("Start Recording", window)
     run_btn.setObjectName("primaryButton")
     run_btn.setEnabled(False)
@@ -120,6 +127,7 @@ def build_main_view(
     stop_btn.setEnabled(False)
     stop_btn.clicked.connect(callbacks.stop_run)
     run_control_layout.addWidget(layout_btn, 0)
+    run_control_layout.addWidget(new_session_btn, 0)
     run_control_layout.addWidget(configure_btn, 0)
     run_control_layout.addWidget(run_btn, 0)
     run_control_layout.addWidget(stop_btn, 0)
@@ -152,7 +160,13 @@ def build_main_view(
     meters_group = QtWidgets.QWidget()
     meters_group.setObjectName("workspaceCardContent")
     meters_layout = QtWidgets.QVBoxLayout(meters_group)
-    meters_layout.setContentsMargins(12, 12, 12, 12)
+    meters_layout.setContentsMargins(10, 10, 10, 10)
+    meters_layout.setSpacing(8)
+    meters_layout.setAlignment(QtCore.Qt.AlignmentFlag.AlignTop)
+    meters_only.setSizePolicy(
+        QtWidgets.QSizePolicy.Policy.Expanding,
+        QtWidgets.QSizePolicy.Policy.Fixed,
+    )
     meters_layout.addWidget(meters_only)
 
     profile_group = QtWidgets.QGroupBox("Profiles", window)
@@ -178,7 +192,6 @@ def build_main_view(
     new_subject_btn.clicked.connect(callbacks.create_subject)
     subj_row.addWidget(new_subject_btn, 0)
     profile_form.addRow("Subject:", subj_row)
-    meters_layout.addSpacing(6)
     meters_layout.addWidget(profile_group)
     profile_group.hide()
 
@@ -186,7 +199,10 @@ def build_main_view(
     summary_label.setObjectName("summaryBanner")
     summary_label.setTextFormat(QtCore.Qt.TextFormat.RichText)
     summary_label.setWordWrap(True)
-    meters_layout.addSpacing(6)
+    summary_label.setSizePolicy(
+        QtWidgets.QSizePolicy.Policy.Expanding,
+        QtWidgets.QSizePolicy.Policy.Maximum,
+    )
     meters_layout.addWidget(summary_label)
 
     clock_group = QtWidgets.QWidget(window)
@@ -298,6 +314,7 @@ def build_main_view(
         queue_panel=queue_panel,
         layout_btn=layout_btn,
         configure_btn=configure_btn,
+        new_session_btn=new_session_btn,
         run_btn=run_btn,
         stop_btn=stop_btn,
         preview=preview,

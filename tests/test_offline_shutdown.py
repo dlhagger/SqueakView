@@ -14,6 +14,7 @@ class OfflineShutdownTests(unittest.TestCase):
         app.observations = mock.Mock()
         app.ledger = mock.Mock()
         app.stop_event = threading.Event()
+        app.stop_signal = offline.StopSignal()
         app.exit_code = 0
         app.eos_received = False
         app.audit = SimpleNamespace(count=0)

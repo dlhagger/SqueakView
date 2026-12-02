@@ -2363,10 +2363,14 @@ static void gst_flir_spin_src_init(GstFlirSpinSrc* self) {
 }
 
 #include "live_source.inc"
+#include "live_metrics.inc"
+#include "preview_osd.inc"
 
 static gboolean plugin_init(GstPlugin* plugin) {
   return gst_element_register(plugin, "flirspinsrc", GST_RANK_NONE, GST_TYPE_FLIR_SPIN_SRC)
-      && gst_element_register(plugin, "squeakviewlivesrc", GST_RANK_NONE, gst_squeak_live_src_get_type());
+      && gst_element_register(plugin, "squeakviewlivesrc", GST_RANK_NONE, gst_squeak_live_src_get_type())
+      && gst_element_register(plugin, "squeakviewosd", GST_RANK_NONE, gst_squeakview_osd_get_type())
+      && gst_element_register(plugin, "squeakviewlivemetrics", GST_RANK_NONE, gst_squeakview_live_metrics_get_type());
 }
 
 GST_PLUGIN_DEFINE(

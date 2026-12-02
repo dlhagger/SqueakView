@@ -108,7 +108,7 @@ class DockWorkspace(QtCore.QObject):
 
         self._host.resizeDocks(
             [preview, system, task],
-            [760, 620, 540],
+            [980, 400, 540],
             QtCore.Qt.Orientation.Horizontal,
         )
         self._host.resizeDocks(

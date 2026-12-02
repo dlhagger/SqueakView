@@ -594,7 +594,7 @@ class CaptureGraphTests(ServiceMakerCase):
         app, pipeline = self.build(self.config(preview_sockets=(socket_path,)))
 
         self.assertEqual(pipeline.nodes["preview_demux"][0], "nvstreamdemux")
-        self.assertEqual(pipeline.nodes["osd"][0], "nvosdbin")
+        self.assertEqual(pipeline.nodes["osd"][0], "squeakviewosd")
         self.assertEqual(pipeline.nodes["preview_queue0"][0], "queue")
         self.assertEqual(pipeline.nodes["preview_queue0"][1]["leaky"], 2)
         self.assertEqual(pipeline.nodes["preview_queue0"][1]["max-size-buffers"], 1)
@@ -603,6 +603,7 @@ class CaptureGraphTests(ServiceMakerCase):
         self.assertFalse(pipeline.nodes["preview_sink0"][1]["async"])
         self.assertFalse(pipeline.nodes["preview_sink0"][1]["sync"])
         self.assertTrue(pipeline.nodes["preview_sink0"][1]["buffer-timestamp-copy"])
+
         self.assertNotIn("nveglglessink", [kind for kind, _props in pipeline.nodes.values()])
         self.assertEqual(pipeline.nodes["preview_admission0"], ("identity", {}))
         self.assertIn(
@@ -619,6 +620,22 @@ class CaptureGraphTests(ServiceMakerCase):
         self.assertEqual(len(app.preview_boundaries), 2)
         app.stop()
 
+
+    def test_live_measurements_preserve_queue_policy_and_allow_missing_plugin(self):
+        from squeakview.apps.inference.inference_tracking_graph import add_inference_input_branch
+        config = self.config(live_mailboxes=(self.root / "live-mailbox",))
+        for available in (True, False):
+            with self.subTest(native_metrics_available=available), mock.patch(
+                "squeakview.apps.inference.inference_tracking_graph.native_live_metrics_available",
+                return_value=available,
+            ):
+                pipeline = FakePipeline("live-measurements")
+                add_inference_input_branch(pipeline, config, 0, "live_source0")
+                self.assertEqual(pipeline.nodes["infer_queue0"][1]["max-size-buffers"], 32)
+                self.assertEqual(pipeline.nodes["infer_queue0"][1]["leaky"], 2)
+                self.assertEqual("live_metrics0" in pipeline.nodes, available)
+                tail = "live_metrics0" if available else "infer_caps0"
+                self.assertIn(((tail, "mux"), ("", "sink_%u")), pipeline.links)
 
     def test_disable_infer_omits_infer_and_metadata_writer(self) -> None:
         app, pipeline = self.build(self.config(cfg_path=None, enable_infer=False))

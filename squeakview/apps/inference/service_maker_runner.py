@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from squeakview.common.run_layout import artifact_path
+from squeakview.common.stop_signal import StopSignal
 
 import os
 import signal
@@ -118,10 +119,11 @@ class ServiceMakerApp:
         self.record_telemetry: list[RecordingPathTelemetry] = []
         self.preview_boundaries = []
         self._stop_event = threading.Event()
+        self._stop_signal = StopSignal()
         self.system_telemetry = system_telemetry_factory(
             artifact_path(self.run_dir, "diagnostics") / "system.csv",
             on_error=self._system_telemetry_fault,
-            shutdown_requested=self._stop_event.is_set,
+            shutdown_requested=lambda: self._stop_signal.requested or self._stop_event.is_set(),
         )
         self._ready = False
         self._stopped = False
@@ -333,8 +335,11 @@ class ServiceMakerApp:
                 name="squeakview-storage-reserve",
             )
             self._storage_reserve_thread.start()
-            while not self._stop_event.wait(0.2):
+            while not self._stop_signal.wait(self._stop_event, 0.2):
                 pass
+            if self._stop_signal.requested:
+                self.request_stop()
+                _safe_print(f"[{ts()}] [SIG] {signal.Signals(self._stop_signal.signum).name}; stopping")
         except KeyboardInterrupt:
             print(f"[{ts()}] [INFO] Ctrl-C; stopping PyServiceMaker pipeline", flush=True)
         except Exception as exc:
@@ -377,12 +382,10 @@ def run(config: InferenceConfig) -> int:
         raise
     app.live_session = live
 
-    def _handle_signal(sig_num, _frame) -> None:
-        app.request_stop()
-        _safe_print(f"[{ts()}] [SIG] {signal.Signals(sig_num).name}; stopping")
-
-    signal.signal(signal.SIGINT, _handle_signal)
-    signal.signal(signal.SIGTERM, _handle_signal)
+    # Python signal callbacks may interrupt a thread while it owns a lock.
+    # Record only; the normal run loop sets the Event and logs the request.
+    signal.signal(signal.SIGINT, app._stop_signal)
+    signal.signal(signal.SIGTERM, app._stop_signal)
     try:
         app.build()
         result = app.run()

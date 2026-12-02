@@ -15,6 +15,7 @@ from typing import Sequence
 
 from .server import SupervisorServer
 from squeakview.common.log_mirror import LineBufferedLogMirror
+from squeakview.common.stop_signal import StopSignal
 from squeakview.project import (
     AppPaths,
     ProjectPaths,
@@ -53,15 +54,12 @@ def _install_log_mirror(
     return mirror
 
 
-def _install_signal_handlers(requested: threading.Event) -> None:
-    """Install async-safe handlers that only publish a shutdown request."""
-
-    def stop(_signum: int, _frame: object) -> None:
-        requested.set()
+def _install_signal_handlers(requested: StopSignal) -> None:
+    """Record shutdown intent without acquiring locks in a signal callback."""
 
     for signum in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None)):
         if signum is not None:
-            signal.signal(signum, stop)
+            signal.signal(signum, requested)
 
 
 def _mark_gui_ready() -> None:
@@ -172,10 +170,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     shutdown_requested = threading.Event()
+    shutdown_signal = StopSignal()
     watcher_finished = threading.Event()
 
     def watch_shutdown() -> None:
-        shutdown_requested.wait()
+        while not shutdown_signal.wait(shutdown_requested, 0.1):
+            pass
         if not watcher_finished.is_set():
             server.request_shutdown()
 
@@ -185,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         daemon=False,
     )
     watcher.start()
-    _install_signal_handlers(shutdown_requested)
+    _install_signal_handlers(shutdown_signal)
     try:
         try:
             result = server.serve(

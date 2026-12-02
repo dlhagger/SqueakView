@@ -54,6 +54,7 @@ _PATH_FIELDS = {"ds_cfg", "task_cfg", "failure_plan", "run_dir"}
 _PATH_TUPLE_FIELDS = {"preview_socket_paths"}
 _STRING_TUPLE_FIELDS = {"camera_serials"}
 _MUTATING_COMMANDS = {
+    "new_session",
     "start_run",
     "stop_run",
     "clear_feeder_jam",
@@ -477,6 +478,11 @@ class SupervisorServer:
             return {"accepted": accepted, "snapshot": self._snapshot()}, False
         if command.name == "clear_feeder_jam":
             return {"response": self.backend.clear_feeder_jam()}, False
+        if command.name == "new_session":
+            if self._async_stop_thread is not None and self._async_stop_thread.is_alive():
+                raise RuntimeError('Wait for recording finalization before starting a new session.')
+            self.backend.new_session()
+            return self._snapshot(), False
         if command.name == "bottle_swap_snapshot":
             force_probe = payload.get("force_probe", False)
             if type(force_probe) is not bool:

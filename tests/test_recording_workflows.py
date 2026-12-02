@@ -109,6 +109,7 @@ import threading
 from types import SimpleNamespace
 from pyservicemaker import Pipeline
 from squeakview.apps.inference.offline import OfflineInferenceApp
+from squeakview.common.stop_signal import StopSignal
 app = object.__new__(OfflineInferenceApp)
 app.pipeline = Pipeline('software-test-missing-file')
 app.pipeline.add('filesrc','source',{'location':'/this-software-test-file-does-not-exist.h264'})
@@ -116,6 +117,7 @@ app.pipeline.add('fakesink','sink',{'sync':False,'async':False})
 app.pipeline.link('source','sink')
 app.observations = None
 app.stop_event = threading.Event()
+app.stop_signal = StopSignal()
 app.exit_code = 0
 app.eos_received = False
 app.audit = SimpleNamespace(count=0)

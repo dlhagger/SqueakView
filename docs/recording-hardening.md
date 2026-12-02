@@ -73,7 +73,66 @@ Oct 23 at 10:36 (GUI loss), and mouse 6 on Oct 27 at 17:15 (readiness timeout).
 Dates are the recorded run identifiers, in 2026. These categories explain the
 failure labels; they do not certify every old MP4 as recoverable.
 
+## Measuring the optional live path
+
+New live-worker runs automatically save one diagnostic sample per second in
+`_metadata/diagnostics/live_performance.jsonl`, plus a final snapshot under
+`performance` in `live_status.json`. Native probes count queue ingress/egress,
+conversion output, mux output, inference/pose output and tracking/observation
+output. They keep bounded latency histograms, maxima and cumulative queue
+saturation events. They copy no images and add no per-frame Python callbacks.
+Disk history is written on a bounded background queue; unavailable measurements
+and dropped diagnostic samples are explicit and do not invalidate recording.
+
+Build with `bash scripts/build_native.sh` after updating native code. An older
+plugin leaves stage measurements unavailable while capture/inference continue.
+The recording and live queue capacities and leak policies are unchanged.
+
+```bash
+uv run --locked python -m squeakview.tools.live_performance "/absolute/path/to/run"
+uv run --locked python -m squeakview.tools.live_performance "/absolute/path/to/run" --json
+uv run --locked python -m squeakview.tools.inference_coverage "/absolute/path/to/run"
+```
+
+The report includes swap-in/out in **pages per second**, system and live-worker
+major faults, and memory PSI where the kernel exposes it. Full swap by itself
+is not evidence of active paging. PSI is unavailable on the current test rig and
+is shown as unavailable, never zero. Major faults can also involve file-backed
+data. Saturation-event samples retain the contemporaneous memory measurements;
+correlation is not proof of the cause of a stall.
+
+Overrun events indicate queue saturation, not an exact dropped-frame count; use
+the coverage tool for steady-state frame loss. Timings include scheduling,
+backpressure and existing metadata callbacks, not exclusive GPU execution time.
+Reported P95 values are histogram upper bounds; observed queue peaks and timing
+coverage limitations are labeled. Startup/shutdown remain in the history and
+cumulative totals; sample state distinguishes those phases. The diagnostic tool
+also reads histories compressed by the normal run layout. Older runs cannot be
+measured retroactively.
+
+The operator's queue strip shows the live input queue's observed peak/capacity
+and cumulative overruns per camera. Expand **Performance details** below the
+queue gauges for stage mean/max timings, skipped timing probes, swap used/total,
+swap-in/out activity in MiB/s, major faults, and memory PSI when available.
+Stage timings are cumulative since worker startup; memory activity describes
+the latest sampling interval. Missing readings show `—`, and stale or stopped
+readings are labeled. This panel reads bounded snapshots once per second and
+does not scan the performance history or change recording/inference queues.
+
 ## Shutdown outcomes
+
+Capture, live inference, offline replay, and supervisor stop-signal handlers
+only record the signal number. Their normal lifecycle loops perform event
+updates, logging, and teardown. Calling `threading.Event.set()` from a Python
+signal handler can deadlock if the interrupted thread holds that event's
+condition lock. Regression tests deliver real SIGINT/SIGTERM while the event
+and logging locks are held, including startup and repeated teardown signals.
+
+The system-telemetry collector runs in a separate session so capture-group
+signals cannot terminate it before capture processes its stop request. Capture
+explicitly terminates and reaps the collector during normal cleanup; a native
+parent-death SIGKILL prevents an orphan if capture dies. Unexpected collector
+exits during acquisition still report telemetry degradation.
 
 Capture now writes version 2 of `capture_closure.json` (under `_metadata` for new
 runs) only after an explicit Stop, an observed pipeline EOS, verified native

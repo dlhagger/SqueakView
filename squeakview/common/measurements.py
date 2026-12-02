@@ -42,6 +42,12 @@ def validate_bottle_inputs(bottles) -> None:
         raise ValueError("Measurements must be an object.")
     if "mouse_weight_g" in bottles:
         weight_value(bottles["mouse_weight_g"], "Mouse weight", positive=True)
+    if bottles.get('mouse_weight_measurement') is not None:
+        from .subject_weights import validate_measurement
+        weight = weight_value(bottles.get('mouse_weight_g'), 'Mouse weight', positive=True)
+        if weight is None:
+            raise ValueError('Animal weight provenance requires a weight.')
+        validate_measurement(bottles['mouse_weight_measurement'], weight=weight)
     for side in ("left", "right"):
         if side not in bottles:
             continue

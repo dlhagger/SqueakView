@@ -31,6 +31,33 @@ from squeakview.common.failure_injection import FailurePlan
 from tests.support.service_maker_runner import ServiceMakerCase, FakePipeline
 
 class CaptureObservationsTests(ServiceMakerCase):
+    def test_object_label_uses_native_text_params_with_readable_font(self):
+        from squeakview.apps.inference import pose_pipeline
+
+        # Object labels expose TextParams, which differs from display-meta Text.
+        # Use the SDK type so an incorrect property cannot silently pass here.
+        text = pose_pipeline.osd.TextParams()
+        metadata = SimpleNamespace(
+            class_id=0, text_params=text, tracker_confidence=0.95,
+            rect_params=SimpleNamespace(left=120, top=160),
+        )
+        decorator = SimpleNamespace(
+            schema=SimpleNamespace(class_spec=lambda _: SimpleNamespace(name="mouse")),
+            _color=lambda *_: pose_pipeline.osd.Color(0.13, 0.82, 0.94, 1.0),
+        )
+        pose_pipeline.ObservationOperator._decorate(
+            decorator, None, None, metadata, None, 6, False,
+        )
+        self.assertEqual(text.display_text, "mouse T6 0.95")
+        self.assertEqual(text.font_params.size, 18)
+        self.assertAlmostEqual(text.font_params.color.r, 0.067)
+        self.assertTrue(text.set_bg_clr)
+        self.assertAlmostEqual(text.text_bg_clr.r, 0.13)
+        self.assertAlmostEqual(text.text_bg_clr.g, 0.82)
+        self.assertAlmostEqual(text.text_bg_clr.a, 1.0)
+        self.assertEqual(text.y_offset, 130)
+        self.assertEqual(metadata.rect_params.border_width, 3)
+
     def test_shutdown_progress_does_not_wait_for_telemetry_writer_lock(self):
         telemetry = runner.RecordingPathTelemetry(self.root / 'progress.csv', stream_id=0)
         self.addCleanup(telemetry.close)

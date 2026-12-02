@@ -5,7 +5,10 @@ from __future__ import annotations
 import atexit
 import csv
 import math
+import os
+import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -155,13 +158,21 @@ class SystemTelemetryRecorder:
                 )
                 self._writer.writeheader()
                 self._process = self._popen_factory(
-                    [self.command, "--interval", str(self.interval_ms)],
+                    [sys.executable, "-m",
+                     "squeakview.apps.operator.backend.parent_death_exec",
+                     "--expected-parent-pid", str(os.getpid()),
+                     "--signal", str(int(signal.SIGKILL)), "--",
+                     self.command, "--interval", str(self.interval_ms)],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
+                    # Capture receives group SIGINT; telemetry must keep
+                    # sampling until stop() explicitly terminates it. The
+                    # exec wrapper prevents an orphan if capture is killed.
+                    start_new_session=True,
                 )
                 if self._process.stdout is None:
                     raise RuntimeError("tegrastats stdout pipe is unavailable")

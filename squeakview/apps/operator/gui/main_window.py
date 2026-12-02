@@ -250,7 +250,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.dashboard.apply_task_config(config.task_cfg)
         if snapshot.run_dir is not None:
             setup = run_context.bottle_setup(snapshot.run_dir) or {}
-            self.bottle_panel.mouse_weight_edit.setText(str(setup.get("mouse_weight_g") or ""))
+            record = setup.get('mouse_weight_measurement')
+            self.bottle_panel.set_subject_weight(config.mouse_id, record,
+                weight=setup.get('mouse_weight_g'),
+                carried_forward=bool(record and record.get('carried_forward')))
             for side, bottle in setup.get("sides", {}).items():
                 if side not in ("left", "right"):
                     continue
@@ -260,6 +263,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     getattr(self.bottle_panel, f"{side}_{phase}_weight_edit").setText("" if value is None else str(value))
             self.bottle_panel.mark_saved()
             self.dashboard.follow_run_telemetry(artifact_path(snapshot.run_dir, "diagnostics") / "system.csv")
+        else:
+            self._load_subject_weight()
         self._run_controller.handle_backend_event(BackendEvent("phase_changed", snapshot.phase, snapshot.run_dir))
         if snapshot.phase == RunPhase.RECORDING:
             self._run_controller.on_backend_run_started()
@@ -391,6 +396,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self,
             MainViewCallbacks(
                 configure=self._on_configure,
+                new_session=self._on_new_session,
                 start_run=self._on_run,
                 stop_run=self._on_stop,
                 select_experiment=self._on_experiment_selected,
@@ -410,6 +416,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.queue_panel = view.queue_panel
         self.layout_btn = view.layout_btn
         self.configure_btn = view.configure_btn
+        self.new_session_btn = view.new_session_btn
         self.run_btn = view.run_btn
         self.stop_btn = view.stop_btn
         self.preview = view.preview
@@ -514,10 +521,11 @@ class MainWindow(QtWidgets.QMainWindow):
             )
         return True
 
-    def _confirm_measurement_close(self) -> bool:
+    def _confirm_measurement_close(self, *, new_session: bool = False) -> bool:
         answer = QtWidgets.QMessageBox.question(
             self, "Unsaved measurements",
-            "Save changes to this run's measurements before closing?",
+            "Save changes to this run's measurements before starting a new session?" if new_session
+            else "Save changes to this run's measurements before closing?",
             QtWidgets.QMessageBox.StandardButton.Save
             | QtWidgets.QMessageBox.StandardButton.Discard
             | QtWidgets.QMessageBox.StandardButton.Cancel,
@@ -526,6 +534,57 @@ class MainWindow(QtWidgets.QMainWindow):
         if answer == QtWidgets.QMessageBox.StandardButton.Save:
             return self._on_save_bottles()
         return answer == QtWidgets.QMessageBox.StandardButton.Discard
+
+    @QtCore.Slot()
+    def _on_new_session(self) -> bool:
+        if self._recording_active or self._start_in_progress or self._stop_in_progress:
+            return False
+        if (self.bottle_panel.has_unsaved_measurements()
+                or self.bottle_panel.has_unsaved_final_weights()):
+            if not self._confirm_measurement_close(new_session=True):
+                return False
+        try:
+            self.backend.new_session()
+        except Exception as exc:
+            self._emit_log(f'[GUI] New session could not be prepared: {exc}')
+            QtWidgets.QMessageBox.warning(self, 'New Session', str(exc))
+            return False
+        self._bottle_swap_controller.begin_run()
+        self.bottle_panel.clear_for_new_session()
+        self._load_subject_weight()
+        self._preview_controller.stop()
+        self.dashboard.reset_run_data()
+        self.dashboard.resume_idle_system_sampling()
+        self._run_controller.recording_started_monotonic = None
+        self._run_controller.stop_started_monotonic = None
+        self._run_controller.capture_closed_for_weights = False
+        self.run_elapsed_label.setText('00:00:00')
+        self._reset_clock_preflight_display()
+        self.queue_panel.reset_session()
+        self._set_run_state('ready')
+        self.preview.set_status('Ready')
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.configure_btn.setEnabled(True)
+        self.new_session_btn.setEnabled(True)
+        self._set_capture_health('Ready for a new recording')
+        self._emit_log('[GUI] New session ready. Enter fluids and starting weights, then Start Recording.')
+        return True
+
+    def _load_subject_weight(self) -> None:
+        from squeakview.common.subject_weights import SubjectWeightStore
+        subject = str(self._config_data.get('mouse_id') or '').strip()
+        record = None
+        unavailable = False
+        try:
+            if subject:
+                record = SubjectWeightStore(self.project.paths.profiles).latest(subject)
+        except (OSError, ValueError) as exc:
+            unavailable = True
+            self._emit_log(f'[WEIGHT] Could not load saved weight for {subject}: {exc}')
+        self.bottle_panel.set_subject_weight(subject or None, record)
+        if unavailable:
+            self.bottle_panel.weight_source_label.setText('Saved subject weight unavailable; check Operator Events.')
 
     def _reload_profiles(self) -> None:
         self._session_controller.reload()
@@ -600,9 +659,18 @@ class MainWindow(QtWidgets.QMainWindow):
     def _apply_config(self, data: dict) -> None:
         resolved = resolve_config_paths(data, project=self.project)
         data = resolved.data
+        old_subject = self.bottle_panel.weight_subject
+        new_subject = str(data.get('mouse_id') or '').strip() or None
+        if (isinstance(old_subject, str) and old_subject != new_subject
+                and self.backend.current_snapshot.run_dir is not None):
+            # A new subject must never edit the previous subject's saved run.
+            if not self._on_new_session():
+                return
         ds_cfg = resolved.ds_cfg
         task_cfg = resolved.task_cfg
         self._config_data = data
+        if old_subject != new_subject:
+            self._load_subject_weight()
         presentation = present_config(data, ds_cfg=ds_cfg, task_cfg=task_cfg)
         inference_on = presentation.inference_enabled
         self.run_identity_label.setText(presentation.session_text)
@@ -619,6 +687,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._emit_log(f"[GUI] Task config load failed: {exc}")
 
         self.run_btn.setEnabled(True)
+        self.new_session_btn.setEnabled(True)
 
     def _reset_clock_preflight_display(self) -> None:
         values = {

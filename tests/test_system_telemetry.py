@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import csv
+import os
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -192,7 +195,13 @@ class SystemTelemetryRecorderTests(unittest.TestCase):
             with output.open(newline="") as handle:
                 rows = list(csv.DictReader(handle))
 
-        self.assertEqual(calls[0][0], ["tegrastats", "--interval", "500"])
+        self.assertEqual(calls[0][0], [
+            sys.executable, "-m", "squeakview.apps.operator.backend.parent_death_exec",
+            "--expected-parent-pid", str(os.getpid()),
+            "--signal", str(int(signal.SIGKILL)), "--",
+            "tegrastats", "--interval", "500",
+        ])
+        self.assertTrue(calls[0][1]["start_new_session"])
         self.assertEqual(recorder.sample_count, 2)
         self.assertEqual(rows[0]["schema_version"], "1.0")
         self.assertEqual(rows[0]["host_unix_ns"], "100")

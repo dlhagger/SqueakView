@@ -226,7 +226,8 @@ class GuiCrashIsolationTests(unittest.TestCase):
             view._on_dashboard_event.assert_called_once_with(jam)
             backend.start_run.assert_not_called()
             backend.save_bottle_measurements.assert_not_called()
-            view.bottle_panel.mouse_weight_edit.setText.assert_called_once_with('23.4')
+            view.bottle_panel.set_subject_weight.assert_called_once_with(
+                'mouse-1', None, weight=23.4, carried_forward=False)
             view.bottle_panel.left_fluid_combo.setCurrentText.assert_called_once_with('ethanol')
             view.bottle_panel.right_initial_weight_edit.setText.assert_called_once_with('45')
             view._run_controller.on_backend_run_started.assert_called_once_with()

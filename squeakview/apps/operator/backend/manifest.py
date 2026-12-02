@@ -337,6 +337,7 @@ class RunManifestService:
             "complete": bool(summary.get("complete")) if summary else False,
             "sides": summary.get("sides", {}) if summary else {},
             "mouse_weight_g": summary.get("mouse_weight_g") if summary else None,
+            "mouse_weight_measurement": summary.get("mouse_weight_measurement") if summary else None,
             "history": artifact_path(run_dir, "weigh_in.csv" if is_primary_layout(run_dir) else "bottle_history.json").relative_to(run_dir).as_posix() if (artifact_path(run_dir, "weigh_in.csv" if is_primary_layout(run_dir) else "bottle_history.json")).exists() else None,
             "history_events": artifact_path(run_dir, "weigh_in.csv" if is_primary_layout(run_dir) else "bottle_history_events.jsonl").relative_to(run_dir).as_posix() if (artifact_path(run_dir, "weigh_in.csv" if is_primary_layout(run_dir) else "bottle_history_events.jsonl")).exists() else None,
         }

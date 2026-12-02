@@ -171,8 +171,15 @@ def _write_weigh_in(run_dir, bottles):
                     weight_g=weight, note=entry.get("note", "")))
     mouse_weight = (bottles or {}).get("mouse_weight_g")
     if "mouse_weight_g" in (bottles or {}):
-        desired.append(dict(measurement_type="mouse", bottle_id="", side="", fluid="",
-                            phase="weigh_in", weight_g=mouse_weight, note=""))
+        mouse_row = dict(measurement_type="mouse", bottle_id="", side="", fluid="",
+                         phase="weigh_in", weight_g=mouse_weight, note="")
+        measurement = bottles.get('mouse_weight_measurement')
+        if measurement is not None:
+            mouse_row['details_json'] = json.dumps({'mouse_weight_measurement': measurement},
+                sort_keys=True, separators=(',', ':'), allow_nan=False)
+            mouse_row['event'] = ('weight_carried_forward' if measurement['carried_forward']
+                                  else 'weight_measured')
+        desired.append(mouse_row)
     latest = {}
     def key(row):
         return row["measurement_type"], row["bottle_id"], row["phase"]
@@ -193,7 +200,8 @@ def _write_weigh_in(run_dir, bottles):
             if previous_weight is None:
                 continue
             row["event"] = "measurement_cleared"
-        if previous and all(str(previous.get(name, "")) == str(row.get(name, "")) for name in ("fluid", "note")) and previous_weight == new_weight:
+        compare_fields = ('fluid', 'note', 'details_json') if row['measurement_type'] == 'mouse' else ('fluid', 'note')
+        if previous and all(str(previous.get(name, "")) == str(row.get(name, "")) for name in compare_fields) and previous_weight == new_weight:
             continue
         row.update(record_type="measurement", mouse_id=manifest.get("mouse_id") or _json(artifact_path(run_dir, "run_status.json"), atomic_snapshot=True).get("mouse_id") or "", entered_at_unix_ns=now,
                    entered_at_iso=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now / 1e9)),

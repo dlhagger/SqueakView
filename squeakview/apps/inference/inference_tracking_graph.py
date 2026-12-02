@@ -13,6 +13,7 @@ from squeakview.common.capture_policy import (
 
 from .contracts import InferenceConfig, load_class_names
 from .frame_audit import FrameCsvOperator
+from .queue_telemetry import native_live_metrics_available
 from .pose_pipeline import (
     FramePoseStore,
     ObservationOperator,
@@ -58,7 +59,16 @@ def add_inference_input_branch(
         },
     )
     pipeline.link(tee, infer_queue, f"infer_convert{index}", infer_caps)
-    pipeline.link((infer_caps, "mux"), ("", "sink_%u"))
+    mux_input = infer_caps
+    if config.live_mailboxes and native_live_metrics_available():
+        # Native, bounded measurements live only in the optional worker.
+        mux_input = f"live_metrics{index}"
+        pipeline.add("squeakviewlivemetrics", mux_input, {
+            "queue-name": infer_queue, "convert-name": f"infer_convert{index}",
+            "stream-id": index,
+        })
+        pipeline.link(infer_caps, mux_input)
+    pipeline.link((mux_input, "mux"), ("", "sink_%u"))
 
 
 def add_inference_tracking_branch(

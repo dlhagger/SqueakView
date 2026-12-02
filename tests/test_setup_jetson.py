@@ -18,6 +18,7 @@ class JetsonSetupTests(unittest.TestCase):
         scripts = self.app / 'scripts'
         (scripts / 'systemd').mkdir(parents=True)
         shutil.copytree(REPO / 'scripts/udev', scripts / 'udev')
+        shutil.copytree(REPO / 'scripts/apt', scripts / 'apt')
         common = self.app / 'squeakview/common'
         common.mkdir(parents=True)
         shutil.copy(REPO / 'squeakview/common/parser_selection.py', common)
@@ -30,6 +31,8 @@ class JetsonSetupTests(unittest.TestCase):
         shutil.copy(REPO / 'scripts/systemd/squeakview-usb.conf', scripts / 'systemd')
         shutil.copy(REPO / 'scripts/jetson_usb_recovery.py', scripts)
         (scripts / 'install_tensorrt10.py').write_text('print("private TensorRT setup")\n')
+        (scripts / 'setup_swap.py').write_text(
+            'import sys\nprint("swap-setup " + " ".join(sys.argv[1:]))\n')
         self.release = self.root / 'nv_tegra_release'
         self.release.write_text('# R39 (release), REVISION: 2.1, BOARD: generic\n')
         self.unit = self.root / 'firmware-path.service'
@@ -39,7 +42,7 @@ class JetsonSetupTests(unittest.TestCase):
         setup = setup.replace('/etc/nv_tegra_release', str(self.release))
         setup = setup.replace('/etc/systemd/system/firmware-path.service', str(self.unit))
         setup = setup.replace('/usr/lib/firmware', str(self.root / 'firmware'))
-        for directory in ('/usr/local/libexec', '/etc/sudoers.d', '/etc/tmpfiles.d', '/etc/udev/rules.d'):
+        for directory in ('/usr/local/libexec', '/etc/sudoers.d', '/etc/tmpfiles.d', '/etc/udev/rules.d', '/etc/apt/apt.conf.d'):
             setup = setup.replace(directory, str(self.root / directory.lstrip('/')))
         (scripts / 'setup_jetson.sh').write_text(setup)
         (scripts / 'build_native.sh').write_text('printf "native-build\\nnative-sdk=%s\\n" "$SQUEAKVIEW_DEEPSTREAM_SDK" >> "$SETUP_LOG"\n')
@@ -122,6 +125,27 @@ esac
         self.assertNotIn('udevadm trigger', commands)
         self.assertNotIn('systemctl reboot', commands)
 
+    def test_updates_are_explicit_ordered_and_automatic_updates_stay_disabled(self):
+        for _ in range(2):
+            result = self.run_setup()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.log.read_text().splitlines()
+        maintenance = [line for line in commands if line.startswith('apt-get ')]
+        # Each setup invocation runs maintenance before dependency installation.
+        self.assertEqual(maintenance[:3], ['apt-get update', 'apt-get full-upgrade -y',
+                                          'apt-get autoremove -y'])
+        self.assertEqual(maintenance.count('apt-get full-upgrade -y'), 2)
+        self.assertEqual(maintenance.count('apt-get autoremove -y'), 2)
+        mask = 'systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'
+        self.assertEqual(commands.count(mask), 2)
+        self.assertLess(commands.index(mask), commands.index('apt-get update'))
+        policy = self.root / 'etc/apt/apt.conf.d/99squeakview-manual-updates'
+        self.assertEqual(policy.read_bytes(),
+                         (REPO / 'scripts/apt/99squeakview-manual-updates').read_bytes())
+        self.assertEqual(policy.stat().st_mode & 0o777, 0o644)
+        self.assertIn('APT::Periodic::Enable "0";', policy.read_text())
+        self.assertIn('Unattended-Upgrade::Automatic-Reboot "false";', policy.read_text())
+
     def test_conflicting_existing_service_is_preserved(self):
         self.unit.write_text('[Service]\nExecStart=/bin/false\n')
         result = self.run_setup()
@@ -129,6 +153,23 @@ esac
         self.assertIn('Existing firmware-path.service differs', result.stderr)
         self.assertEqual(self.unit.read_text(), '[Service]\nExecStart=/bin/false\n')
         self.assertNotIn('native-build', self.log.read_text())
+
+    def test_swap_target_defaults_to_eight_and_can_be_overridden(self):
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('swap-setup --target-gib 8', result.stdout)
+        self.env['SQUEAKVIEW_SWAP_GIB'] = '12'
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('swap-setup --target-gib 12', result.stdout)
+
+    def test_invalid_swap_target_stops_before_package_changes(self):
+        for target in ('0', '-1', '8.5', '1025', '99999999999999999', '08'):
+            self.env['SQUEAKVIEW_SWAP_GIB'] = target
+            result = self.run_setup()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('SQUEAKVIEW_SWAP_GIB must be', result.stderr)
+            self.assertNotIn('apt-get', self.log.read_text())
 
     def test_supported_sdk_patches_are_forwarded_to_native_build(self):
         for version, variant, layout in (('9.2.0', 'yolo26', 'includes'),

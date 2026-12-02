@@ -18,6 +18,37 @@ scripts/
 Start the operator with `bash squeakview.sh`. The unused
 `scripts/launch_operator.sh` forwarding alias has been removed.
 
+`setup_jetson.sh` is also the explicit system-maintenance entry point. Every run
+disables automatic APT updates and unattended upgrade reboots, masks the two
+APT timers, then runs `apt-get update`, `apt-get full-upgrade -y`, and
+`apt-get autoremove -y` before installing dependencies. Finish recordings and
+close SqueakView before running it. Reboot afterward and validate the updated
+camera, controller, and inference stack before production recording. Schedule
+regular maintenance to keep security updates current. The lighter application
+update commands below do not upgrade OS packages.
+
+Setup also ensures at least **8 GiB of nominal total shared swap**. Existing
+swap files, partitions, and zram remain enabled and count toward the target.
+Only the shortfall is allocated, as a root-owned mode-0600 file under
+`/var/lib/squeakview/swap/`, activated with `swapon`, and added to `/etc/fstab`.
+For an existing 2 GiB swap area, setup adds a 6 GiB file. Reruns reuse the files;
+raising the target adds another file without resizing or disabling active swap.
+This uses ext4 or XFS and requires 2 GiB of disk space to remain free after
+allocation. Swap-file headers slightly reduce usable capacity below nominal size.
+These files provide system-wide headroom and are not reserved for SqueakView.
+
+Override the total target when provisioning a machine:
+
+```bash
+SQUEAKVIEW_SWAP_GIB=12 bash scripts/setup_jetson.sh
+```
+
+To provision just swap without running the full OS update/build sequence:
+
+```bash
+sudo python3 scripts/setup_swap.py --target-gib 8
+```
+
 Setup installs the bundled official `99-platformio-udev.rules` and reloads udev
 for PlatformIO flashing and RP2040 bootloader access. Unplug and reconnect the
 controller afterward to apply the rules; setup prints this reminder. The rules

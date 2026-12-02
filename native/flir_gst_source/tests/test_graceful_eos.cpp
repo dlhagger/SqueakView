@@ -418,9 +418,159 @@ static void pipeline_null_state_contract() {
   }
 }
 
+
+static GstElement* metrics_test_pipeline(const char* description) {
+  static gsize registered = 0;
+  if (g_once_init_enter(&registered)) {
+    g_assert_true(gst_element_register(nullptr, "squeakviewlivemetrics_test", GST_RANK_NONE,
+                                       gst_squeakview_live_metrics_get_type()));
+    g_once_init_leave(&registered, 1);
+  }
+  GError* error = nullptr;
+  auto* pipeline = gst_parse_launch(description, &error);
+  g_assert_no_error(error);
+  g_assert_nonnull(pipeline);
+  return pipeline;
+}
+
+static void metrics_test_run_to_null(GstElement* pipeline) {
+  auto* bus = gst_element_get_bus(pipeline);
+  g_assert_cmpint(gst_element_set_state(pipeline, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  auto* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND,
+      static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+  g_assert_nonnull(message);
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+    GError* error = nullptr;
+    gchar* debug = nullptr;
+    gst_message_parse_error(message, &error, &debug);
+    g_test_message("Metrics pipeline error: %s (%s)", error->message, debug ? debug : "");
+    g_clear_error(&error);
+    g_free(debug);
+  }
+  g_assert_cmpint(GST_MESSAGE_TYPE(message), ==, GST_MESSAGE_EOS);
+  gst_message_unref(message);
+  gst_object_unref(bus);
+  g_assert_cmpint(gst_element_set_state(pipeline, GST_STATE_NULL), !=, GST_STATE_CHANGE_FAILURE);
+  GstState current = GST_STATE_VOID_PENDING;
+  g_assert_cmpint(gst_element_get_state(pipeline, &current, nullptr, GST_SECOND), !=, GST_STATE_CHANGE_FAILURE);
+  g_assert_cmpint(current, ==, GST_STATE_NULL);
+}
+
+static void live_metrics_native_lifecycle() {
+  auto* pipeline = metrics_test_pipeline(
+      "videotestsrc num-buffers=3 pattern=black ! "
+      "video/x-raw,format=GRAY8,width=32,height=32,framerate=30/1 ! "
+      "queue name=infer_queue0 max-size-buffers=32 max-size-time=0 max-size-bytes=0 leaky=2 ! "
+      "identity name=infer_convert0 ! "
+      "squeakviewlivemetrics_test name=live_metrics0 queue-name=infer_queue0 convert-name=infer_convert0 ! "
+      "identity name=mux ! fakesink sync=false async=false");
+  auto* element = gst_bin_get_by_name(GST_BIN(pipeline), "live_metrics0");
+  auto* metrics = reinterpret_cast<GstSqueakViewLiveMetrics*>(element);
+  for (unsigned run = 0; run < 2; ++run) {
+    metrics_test_run_to_null(pipeline);
+    const auto snapshot = metrics->state->metrics->snapshot();
+    g_assert_true(snapshot.available);
+    g_assert_false(snapshot.active);
+    g_assert_cmpuint(snapshot.counts[0], ==, 3);
+    g_assert_cmpuint(snapshot.counts[1], ==, 3);
+    g_assert_cmpuint(snapshot.counts[2], ==, 3);
+    g_assert_cmpuint(snapshot.counts[3], ==, 0);
+    g_assert_cmpuint(snapshot.missing_batch_meta, ==, 3);
+    g_assert_cmpuint(snapshot.queue_capacity, ==, 32);
+    g_assert_cmpuint(snapshot.queue_leaky, ==, 2);
+    g_assert_false(snapshot.stages[4]);
+    g_assert_false(snapshot.stages[5]);
+    gchar* json = nullptr;
+    g_object_get(element, "metrics-json", &json, nullptr);
+    g_assert_nonnull(g_strstr_len(json, -1, "\"active\":false"));
+    g_assert_nonnull(g_strstr_len(json, -1, "\"queue_sink\":3"));
+    g_free(json);
+  }
+  gst_object_unref(element);
+  gst_object_unref(pipeline);
+}
+
+static void live_metrics_native_overrun() {
+  auto* pipeline = metrics_test_pipeline(
+      "videotestsrc num-buffers=30 pattern=black ! "
+      "video/x-raw,format=GRAY8,width=32,height=32,framerate=30/1 ! "
+      "queue name=infer_queue0 max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=2 ! "
+      "identity name=infer_convert0 sleep-time=10000 ! "
+      "squeakviewlivemetrics_test name=live_metrics0 queue-name=infer_queue0 convert-name=infer_convert0 ! "
+      "identity name=mux ! fakesink sync=false async=false");
+  auto* element = gst_bin_get_by_name(GST_BIN(pipeline), "live_metrics0");
+  metrics_test_run_to_null(pipeline);
+  const auto snapshot = reinterpret_cast<GstSqueakViewLiveMetrics*>(element)->state->metrics->snapshot();
+  g_assert_true(snapshot.available);
+  g_assert_cmpuint(snapshot.counts[0], ==, 30);
+  g_assert_cmpuint(snapshot.counts[1], <, 30);
+  g_assert_cmpuint(snapshot.counts[2], ==, snapshot.counts[1]);
+  g_assert_cmpuint(snapshot.queue_overruns, >, 0);
+  g_assert_cmpuint(snapshot.queue_highwater, ==, 2);
+  g_assert_cmpuint(snapshot.queue_capacity, ==, 2);
+  g_assert_cmpuint(snapshot.queue_leaky, ==, 2);
+  g_assert_cmpuint(snapshot.latency[1].samples, >, 0);
+  g_assert_cmpuint(snapshot.latency[1].max_ns, >=, GST_MSECOND);
+  auto* queue = gst_bin_get_by_name(GST_BIN(pipeline), "infer_queue0");
+  guint capacity = 0;
+  gint leaky = 0;
+  g_object_get(queue, "max-size-buffers", &capacity, "leaky", &leaky, nullptr);
+  g_assert_cmpuint(capacity, ==, 2);
+  g_assert_cmpint(leaky, ==, 2);
+  gst_object_unref(queue);
+  gst_object_unref(element);
+  gst_object_unref(pipeline);
+}
+
+static void live_metrics_native_missing_targets() {
+  auto* pipeline = metrics_test_pipeline(
+      "videotestsrc num-buffers=3 ! video/x-raw,format=GRAY8,width=32,height=32 ! "
+      "squeakviewlivemetrics_test name=live_metrics0 queue-name=absent convert-name=absent ! "
+      "fakesink sync=false async=false");
+  auto* element = gst_bin_get_by_name(GST_BIN(pipeline), "live_metrics0");
+  auto* src = gst_element_get_static_pad(element, "src");
+  std::atomic<unsigned> passed{0};
+  gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_BUFFER,
+      [](GstPad*, GstPadProbeInfo*, gpointer data) -> GstPadProbeReturn {
+        static_cast<std::atomic<unsigned>*>(data)->fetch_add(1);
+        return GST_PAD_PROBE_OK;
+      }, &passed, nullptr);
+  metrics_test_run_to_null(pipeline);
+  const auto snapshot = reinterpret_cast<GstSqueakViewLiveMetrics*>(element)->state->metrics->snapshot();
+  g_assert_false(snapshot.available);
+  g_assert_false(snapshot.active);
+  g_assert_false(snapshot.error.empty());
+  g_assert_cmpuint(passed.load(), ==, 3);
+  gst_object_unref(src);
+  gst_object_unref(element);
+  gst_object_unref(pipeline);
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   g_test_init(&argc, &argv, nullptr);
+  g_test_add_func("/preview/label-outside-box", [] {
+    NvDsObjectMeta object{};
+    char label[] = "mouse T0 0.97";
+    object.text_params.display_text = label;
+    object.text_params.font_params.font_size = 18;
+    object.rect_params.left = 120;
+    object.rect_params.top = 160;
+    object.rect_params.border_width = 3;
+    // Simulate the upstream nvosdbin override before our renderer probe.
+    object.text_params.y_offset = 130;
+    squeakview::place_preview_label(object);
+    g_assert_cmpuint(object.text_params.x_offset, ==, 120);
+    g_assert_cmpuint(object.text_params.y_offset, ==, 112);
+    g_assert_cmpuint(object.text_params.y_offset + 44, <, object.rect_params.top);
+    object.rect_params.top = 10;
+    squeakview::place_preview_label(object);
+    g_assert_cmpstr(label, ==, "");
+    g_assert_cmpfloat(object.rect_params.top, ==, 10);
+  });
+  g_test_add_func("/live/metrics/native-lifecycle", live_metrics_native_lifecycle);
+  g_test_add_func("/live/metrics/native-overrun", live_metrics_native_overrun);
+  g_test_add_func("/live/metrics/missing-targets-passthrough", live_metrics_native_missing_targets);
   g_test_add_func("/capture/pipeline-null", pipeline_null_state_contract);
   g_test_add_func("/flir/timing/live-native-validation", native_timestamp_contract);
   g_test_add_func("/flir/health/compact-checkpoint-and-close", compact_capture_health_contract);

@@ -27,7 +27,8 @@ def add_output_branch(
         pipeline.link(*tail)
         return "sink"
 
-    pipeline.add("nvosdbin", "osd")
+    # Reposition labels after DeepStream's internal label layout, before drawing.
+    pipeline.add("squeakviewosd", "osd")
     tail.append("osd")
     pipeline.add("nvstreamdemux", "preview_demux")
     tail.append("preview_demux")

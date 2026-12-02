@@ -1,6 +1,7 @@
 """Offline DeepStream replay of an immutable SqueakView ground-truth recording."""
 from __future__ import annotations
 
+from squeakview.common.stop_signal import StopSignal
 from squeakview.common.run_layout import artifact_path
 
 import argparse
@@ -391,6 +392,7 @@ class OfflineInferenceApp:
             self.observations = None
             self.audit = FrameAuditOperator(len(self.ledger))
             self.stop_event = threading.Event()
+            self.stop_signal = StopSignal()
             self.eos_received = False
             self.exit_code = 0
             self.started_at = datetime.now().astimezone().isoformat()
@@ -583,8 +585,10 @@ class OfflineInferenceApp:
             # entire replay, including teardown.
             waiter = threading.Thread(target=wait_for_pipeline, name="offline-pipeline-wait", daemon=True)
             waiter.start()
-            while not self.stop_event.wait(0.2):
+            while not self.stop_signal.wait(self.stop_event, 0.2):
                 pass
+            if self.stop_signal.requested:
+                self.request_stop()
             if ended.is_set() and not self.eos_received:
                 detail = str(wait_errors[0]) if wait_errors else "pipeline ended without decoder EOS (startup or stream failure)"
                 raise RuntimeError(detail)
@@ -798,11 +802,8 @@ def _supervise_worker(
 def _run_worker(config: OfflineConfig) -> int:
     app = OfflineInferenceApp(config)
 
-    def handle_signal(_signal, _frame) -> None:
-        app.request_stop()
-
-    signal.signal(signal.SIGINT, handle_signal)
-    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, app.stop_signal)
+    signal.signal(signal.SIGTERM, app.stop_signal)
     code = app.run()
     if getattr(app, "_force_process_exit", False):
         # The failure manifest is already persisted. Avoid any further I/O or

@@ -46,6 +46,7 @@ _FINALIZE_TIMEOUT_SECONDS = 180.0
 _MAX_PENDING_COMMANDS = 32
 _MAX_PENDING_HEARTBEATS = 1
 _MUTATING_COMMANDS = {
+    "new_session",
     "start_run",
     "stop_run",
     "clear_feeder_jam",
@@ -355,6 +356,13 @@ class SupervisorBackendProxy:
         if not isinstance(result, Mapping):
             raise RuntimeError("supervisor returned an invalid snapshot")
         return self._apply_snapshot(result)
+
+    def new_session(self) -> None:
+        result = self._command('new_session', {})
+        if not isinstance(result, Mapping):
+            raise RuntimeError('supervisor returned an invalid new-session snapshot')
+        self._apply_snapshot(result)
+        self.launch_cfg = dataclasses.replace(self.launch_cfg, run_dir=None, bottles={})
 
     def recover_runtime_state(self) -> dict[str, object]:
         """Hydrate a replacement GUI without starting or changing acquisition."""

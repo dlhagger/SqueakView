@@ -189,6 +189,7 @@ class MainViewTest(unittest.TestCase):
         host = QtWidgets.QMainWindow()
         callback_names = (
             "_on_configure",
+            "_on_new_session",
             "_on_run",
             "_on_stop",
             "_on_experiment_selected",

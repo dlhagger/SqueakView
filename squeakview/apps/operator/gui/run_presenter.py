@@ -30,6 +30,7 @@ from squeakview.apps.operator.gui.run_presentation import (
     scan_capture_health,
 )
 from squeakview.apps.operator.gui.queue_presentation import scan_queues
+from squeakview.apps.operator.gui.performance_presentation import scan_performance
 from squeakview.common import run_context
 from squeakview.apps.operator.gui.finalization_overlay import present_finalization as present_stop_progress
 
@@ -156,6 +157,9 @@ class RunLifecycleController(QtCore.QObject):
         self.view.run_btn.setEnabled(presentation.run_enabled)
         self.view.stop_btn.setEnabled(presentation.stop_enabled)
         self.view.configure_btn.setEnabled(presentation.configure_enabled)
+        new_session_btn = getattr(self.view, 'new_session_btn', None)
+        if new_session_btn is not None:
+            new_session_btn.setEnabled(presentation.configure_enabled)
         workspace = getattr(self.view, "workspace", None)
         if workspace is not None:
             workspace.set_runtime_locked(not presentation.configure_enabled)
@@ -200,6 +204,8 @@ class RunLifecycleController(QtCore.QObject):
             renderer = getattr(self.view, "_preview_controller", None)
             panel.set_rows(scan_queues(Path(run_dir),
                 display_sample=getattr(renderer, "queue_sample", {}),
+                active=self.recording_active or self.stop_in_progress))
+            panel.set_performance(scan_performance(Path(run_dir),
                 active=self.recording_active or self.stop_in_progress))
         if not self.recording_active:
             if self.start_in_progress or self.stop_in_progress:

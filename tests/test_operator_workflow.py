@@ -60,10 +60,12 @@ class OperatorWorkflowTests(unittest.TestCase):
                 '[PASS] DeepStream new nvstreammux VIC/NVMM path works\n'
                 '[PASS] Jetson H.264 full-decode validation path works (decoded 1 frame(s) with h264_nvv4l2dec)\n')
             timer = threading.Timer(40, server.request_shutdown)
+            # Virtual serial must not contend with the real rig's USB guard.
             with mock.patch.object(manager.preflight, 'run_preflight', return_value=preflight), \
                  mock.patch.object(server.backend, '_run_capture_finalizer', side_effect=delayed_finalizer), \
                  mock.patch.object(manager.process, 'spawn_inference', side_effect=spawn), \
                  mock.patch('squeakview.common.serial.serial.Serial', side_effect=open_port), \
+                 mock.patch('squeakview.common.serial.controller_usb.acquire_session_guard', return_value=None), \
                  mock.patch.object(manager.clock_validation, 'host_time_status', return_value={'ntp_synchronized': True, 'timezone': 'UTC'}), \
                  mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen', 'SQUEAKVIEW_DISABLE_PREVIEW': '1',
                                              'XDG_CONFIG_HOME': str(root/'xdg-config'), 'XDG_STATE_HOME': str(root/'xdg-state')}):

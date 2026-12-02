@@ -61,6 +61,7 @@ def main():
         assert initial['sides']['left']['initial_weight_g'] == 30, initial
         assert initial['sides']['right']['fluid'] == 'sucrose', initial
         assert not panel.left_final_weight_edit.isEnabled()
+        assert not window.new_session_btn.isEnabled()
         window.stop_btn.click()
         wait(lambda: window._stop_in_progress and panel.left_final_weight_edit.isEnabled())
         assert window.stop_overlay.isHidden()
@@ -87,9 +88,32 @@ def main():
         panel.mouse_weight_edit.setText('26')
         panel.save_button.click()
         assert run_context.bottle_setup(root)['mouse_weight_g'] == 26
+        previous_measurements = (root / 'weigh_in.csv').read_bytes()
+        previous_config = dict(window._config_data)
+        assert window.new_session_btn.isEnabled()
+        window.new_session_btn.click()
+        wait(lambda: window.backend.current_snapshot.run_dir is None)
+        assert window._config_data == previous_config
+        assert window.run_state_label.text() == 'READY'
+        assert panel.phase_label.text() == 'Before recording'
+        assert panel.mouse_weight_edit.text() == '26'
+        assert 'carried forward' in panel.weight_source_label.text()
+        assert panel.left_initial_weight_edit.text() == ''
+        assert panel.right_initial_weight_edit.text() == ''
+        assert panel.left_final_weight_edit.text() == ''
+        assert panel.right_final_weight_edit.text() == ''
+        assert panel.left_fluid_combo.currentText() == ''
+        assert panel.right_fluid_combo.currentText() == ''
+        assert panel._current_bottle_ids == {}
+        assert not panel.save_button.isEnabled()
+        assert (root / 'weigh_in.csv').read_bytes() == previous_measurements
         # A second subject must get its own measurements and fresh finals;
         # editing the next form must not rewrite the previous run.
         window._apply_config(dict(config, mouse_id='mouse-B'))
+        assert panel.mouse_weight_edit.text() == ''
+        assert panel._mouse_weight_measurement is None
+        panel.left_fluid_combo.setCurrentText('water')
+        panel.right_fluid_combo.setCurrentText('sucrose')
         panel.left_initial_weight_edit.setText('40')
         panel.right_initial_weight_edit.setText('42')
         panel.mouse_weight_edit.setText('27')
@@ -109,6 +133,12 @@ def main():
         assert run_context.bottle_setup(next_root)['sides']['left']['final_weight_g'] == 39
         assert run_context.bottle_setup(root)['mouse_weight_g'] == 26
         assert run_context.bottle_setup(root)['sides']['left']['final_weight_g'] == 29
+        window.new_session_btn.click()
+        assert panel.mouse_weight_edit.text() == '27'
+        window._apply_config(config)
+        assert panel.mouse_weight_edit.text() == '26'
+        assert panel._mouse_weight_measurement['subject_id'] == 'mouse-A'
+        assert panel._mouse_weight_measurement['carried_forward']
         result = {'passed': True, 'run_dir': str(root), 'next_run_dir': str(next_root)}
     except BaseException:
         result = {'passed': False, 'error': traceback.format_exc()}
