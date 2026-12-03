@@ -19,6 +19,7 @@ class JetsonSetupTests(unittest.TestCase):
         (scripts / 'systemd').mkdir(parents=True)
         shutil.copytree(REPO / 'scripts/udev', scripts / 'udev')
         shutil.copytree(REPO / 'scripts/apt', scripts / 'apt')
+        shutil.copytree(REPO / 'scripts/autostart', scripts / 'autostart')
         common = self.app / 'squeakview/common'
         common.mkdir(parents=True)
         shutil.copy(REPO / 'squeakview/common/parser_selection.py', common)
@@ -136,9 +137,18 @@ esac
                                           'apt-get autoremove -y'])
         self.assertEqual(maintenance.count('apt-get full-upgrade -y'), 2)
         self.assertEqual(maintenance.count('apt-get autoremove -y'), 2)
-        mask = 'systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'
+        mask = 'systemctl mask apt-daily.timer apt-daily-upgrade.timer'
         self.assertEqual(commands.count(mask), 2)
         self.assertLess(commands.index(mask), commands.index('apt-get update'))
+        stop = 'systemctl stop apt-daily.timer apt-daily-upgrade.timer'
+        self.assertLess(commands.index(mask), commands.index('systemctl daemon-reload'))
+        self.assertLess(commands.index('systemctl daemon-reload'), commands.index(stop))
+        self.assertLess(commands.index(stop), commands.index('apt-get update'))
+        desktop = self.root / '.config/autostart/update-notifier.desktop'
+        self.assertEqual(desktop.read_bytes(),
+                         (REPO / 'scripts/autostart/update-notifier.desktop').read_bytes())
+        self.assertIn('Hidden=true', desktop.read_text())
+        self.assertEqual(desktop.stat().st_mode & 0o777, 0o644)
         policy = self.root / 'etc/apt/apt.conf.d/99squeakview-manual-updates'
         self.assertEqual(policy.read_bytes(),
                          (REPO / 'scripts/apt/99squeakview-manual-updates').read_bytes())

@@ -127,10 +127,16 @@ step 2 'Disable automatic APT updates and update system packages'
 "${AS_ROOT[@]}" install -m 0644 "$ROOT/scripts/apt/99squeakview-manual-updates" /etc/apt/apt.conf.d/99squeakview-manual-updates
 # Stop scheduling background APT work. Do not interrupt an upgrade already running;
 # APT's normal locks serialize the explicit maintenance commands below.
-"${AS_ROOT[@]}" systemctl mask --now apt-daily.timer apt-daily-upgrade.timer
+"${AS_ROOT[@]}" systemctl mask apt-daily.timer apt-daily-upgrade.timer
 "${AS_ROOT[@]}" systemctl daemon-reload
+"${AS_ROOT[@]}" systemctl stop apt-daily.timer apt-daily-upgrade.timer
 "${AS_ROOT[@]}" systemctl reset-failed apt-daily.timer apt-daily-upgrade.timer
-printf '[PASS] Automatic APT updates and unattended upgrade reboots disabled.\n'
+# The desktop notifier can open Software Updater from cached package lists even
+# with APT's timers disabled. A per-user override survives package upgrades.
+run_as_desktop install -D -m 0644 "$ROOT/scripts/autostart/update-notifier.desktop" \
+  "$TARGET_USER_HOME/.config/autostart/update-notifier.desktop"
+printf '[PASS] Automatic APT updates, unattended upgrade reboots, and desktop update prompts disabled.\n'
+printf '[INFO] Desktop prompt policy takes effect at next login.\n'
 printf '[INFO] Running explicit system maintenance: update, full-upgrade, autoremove.\n'
 printf '[INFO] Run setup only between recordings; reboot and validate afterward.\n'
 "${AS_ROOT[@]}" apt-get update

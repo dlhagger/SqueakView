@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Update Notifier
+Exec=update-notifier
+# Recording rigs are updated explicitly by scripts/setup_jetson.sh.
+Hidden=true

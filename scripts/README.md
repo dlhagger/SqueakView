@@ -27,6 +27,13 @@ camera, controller, and inference stack before production recording. Schedule
 regular maintenance to keep security updates current. The lighter application
 update commands below do not upgrade OS packages.
 
+Setup also disables the desktop Software Updater's automatic prompts for the
+selected desktop user using `~/.config/autostart/update-notifier.desktop`.
+This separate notifier can otherwise open a prompt from cached package lists
+even when automatic APT updates are disabled. The override takes effect on
+the next login and survives package upgrades. Manual APT maintenance through
+setup remains available.
+
 Setup also ensures at least **8 GiB of nominal total shared swap**. Existing
 swap files, partitions, and zram remain enabled and count toward the target.
 Only the shortfall is allocated, as a root-owned mode-0600 file under
